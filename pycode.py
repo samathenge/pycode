@@ -525,10 +525,62 @@ HELP = """[bold]Commands[/]
   /model <name>        switch model
   /provider <name>     switch provider
   /custom              enter your own base URL, model name and API key
+  /test                check what your provider supports (plain, streaming, tool calling)
   /compact            drop old tool output to free context
   /clear               reset the conversation
   /exit                quit
 [dim]Ctrl-C interrupts the current turn. Put project notes in PYCODE.md.[/]"""
+
+
+def describe_error(e):
+    """Error text plus whatever the server actually said."""
+    msg = f"{type(e).__name__}: {e}"
+    resp = getattr(e, "response", None)
+    if resp is not None:
+        body = None
+        try:
+            body = (resp.text or "").strip()
+        except Exception:
+            pass
+        if body and body not in msg:
+            msg += f"\nServer response: {body[:800]}"
+        elif body == "":
+            msg += "\nServer response: (empty body)"
+    return msg
+
+
+def run_checks(agent):
+    """Try the request shapes the agent relies on, so you can see what a provider supports."""
+    checks = [
+        ("plain request", dict(stream=False)),
+        ("streaming", dict(stream=True)),
+        ("tool calling", dict(stream=False, tools=TOOL_SCHEMAS)),
+        ("streaming + tools", dict(stream=True, tools=TOOL_SCHEMAS)),
+    ]
+    results = {}
+    for name, kw in checks:
+        try:
+            r = agent.client.chat.completions.create(
+                model=agent.model, messages=[{"role": "user", "content": "Say OK."}], **kw)
+            if kw["stream"]:
+                for _ in r:
+                    pass
+            results[name] = None
+            console.print(f"{name:<20}ok", markup=False, highlight=False)
+        except Exception as e:
+            results[name] = describe_error(e)
+            console.print(f"{name:<20}FAILED\n    " + results[name].replace("\n", "\n    "), markup=False, highlight=False)
+    if results["plain request"]:
+        console.print("[yellow]Even a plain request fails: check the base URL, model name and API key (/models, /custom).[/]")
+    elif results["streaming + tools"]:
+        if results["tool calling"]:
+            console.print("[yellow]This model/provider rejects tool calling, which pycode needs. Try a different model (/models).[/]")
+        elif results["streaming"]:
+            console.print("[yellow]This provider rejects streaming. Tell me and I'll add a non-streaming mode.[/]")
+        else:
+            console.print("[yellow]Tools and streaming work separately but not together.[/]")
+    else:
+        console.print("[green]Everything pycode needs is supported.[/]")
 
 
 def switch_provider(agent, provider, url, key, model):
@@ -576,6 +628,8 @@ def repl(agent, cfg, args):
                 if len(ids) > len(shown):
                     console.print(f"[dim]... {len(ids) - len(shown)} more. Narrow it with /models <text>[/]")
                 console.print("[dim]Switch with /model <name>[/]")
+            elif cmd == "test":
+                run_checks(agent)
             elif cmd == "custom":
                 try:
                     url, key, model = prompt_custom()
@@ -604,7 +658,9 @@ def repl(agent, cfg, args):
         try:
             agent.run_turn(line)
         except Exception as e:  # API errors, network errors, etc.
-            console.print(f"[red]Error: {type(e).__name__}: {escape(str(e))}[/]")
+            console.print(f"[red]Error: {escape(describe_error(e))}[/]")
+            if "400" in str(e)[:20]:
+                console.print("[dim]Tip: a 400 means the provider rejected the request, often tool calling or streaming. /test shows which.[/]")
             if "404" in str(e):
                 console.print("[dim]Tip: the model name may be wrong or retired. /models lists what your provider offers; then /model <name>.[/]")
             if agent.messages and agent.messages[-1]["role"] == "user":

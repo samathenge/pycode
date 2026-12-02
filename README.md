@@ -32,6 +32,10 @@ You can save these, then start it again later with `pycode --provider custom`. W
 
 Model names change often. Inside a session, `/models` lists what your provider offers (`/models llama` filters), and `/model <name>` switches to one. A "404 model not found" error means the name is wrong or retired.
 
+### If a provider gives errors
+
+`/test` inside a session tries a plain request, streaming, tool calling, and streaming with tools, and tells you which one the provider rejects. pycode needs tool calling to work as an agent, so a model that rejects it can't be used. Pick another model with `/models`.
+
 A saved key goes in `~/.pycode/config.json` as plain text (file permissions set to owner-only). Say no at the save prompt to be asked every run.
 
 Other ways to supply a key:
@@ -90,7 +94,7 @@ File tools are restricted to the project directory (override with `--allow-outsi
 
 ## Slash commands
 
-`/help`, `/mode`, `/models`, `/model`, `/provider`, `/custom`, `/compact`, `/clear`, `/exit`. Ctrl-C interrupts the current turn.
+`/help`, `/mode`, `/models`, `/model`, `/provider`, `/custom`, `/test`, `/compact`, `/clear`, `/exit`. Ctrl-C interrupts the current turn.
 
 ## Project instructions
 
