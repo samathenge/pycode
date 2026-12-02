@@ -266,12 +266,13 @@ Guidelines:
 
 
 class Agent:
-    def __init__(self, provider, model, base_url, api_key, mode="ask", context_chars=400_000):
+    def __init__(self, provider, model, base_url, api_key, mode="ask", context_chars=400_000, debug=False):
         self.provider, self.model, self.base_url, self.api_key = provider, model, base_url, api_key
         self.mode = mode
         self.context_chars = context_chars
+        self.debug = debug
         self.always = set()
-        self.client = OpenAI(api_key=api_key or "not-needed", base_url=base_url)
+        self.client = make_client(api_key, base_url, debug)
         self.messages = [{"role": "system", "content": build_system_prompt()}]
 
     # -- model call ---------------------------------------------------------
@@ -410,15 +411,54 @@ def load_config():
         return {}
 
 
+def clean_key(key):
+    """Remove whitespace, terminal paste markers and control characters from a pasted key."""
+    if not key:
+        return key
+    key = re.sub(r"\x1b\[[0-9;]*[~A-Za-z]", "", key)
+    return "".join(ch for ch in key if ch.isprintable() and not ch.isspace())
+
+
+def make_client(api_key, base_url, debug=False):
+    """OpenAI client; with debug=True, print each request and response (secrets redacted)."""
+    kwargs = {}
+    if debug:
+        try:
+            from openai import DefaultHttpxClient
+
+            def on_request(req):
+                lines = [f">> {req.method} {req.url}"]
+                for k, v in req.headers.items():
+                    lines.append(f"   {k}: " + ("<redacted>" if k.lower() in ("authorization", "x-api-key", "api-key") else v))
+                console.print("\n".join(lines), markup=False, highlight=False, style="dim")
+
+            def on_response(resp):
+                lines = [f"<< {resp.status_code} {resp.reason_phrase}"]
+                lines += [f"   {k}: {v}" for k, v in resp.headers.items()]
+                console.print("\n".join(lines), markup=False, highlight=False, style="dim")
+
+            kwargs["http_client"] = DefaultHttpxClient(event_hooks={"request": [on_request], "response": [on_response]})
+        except Exception as e:
+            console.print(f"[yellow]Debug logging unavailable: {escape(str(e))}[/]")
+    return OpenAI(api_key=api_key or "not-needed", base_url=base_url, **kwargs)
+
+
+def is_local_url(url):
+    return (urlparse(url).hostname or "") in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+
+
 def save_key(provider, key):
     save_provider(provider, api_key=key)
 
 
-def save_provider(provider, **fields):
+def save_provider(provider, make_default=False, **fields):
     """Store provider settings in the config file, readable only by the current user."""
     cfg = load_config()
     cfg.setdefault("providers", {}).setdefault(provider, {}).update(fields)
-    cfg.setdefault("provider", provider)
+    if make_default:
+        cfg["provider"] = provider
+    else:
+        cfg.setdefault("provider", provider)
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(CONFIG_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -434,7 +474,7 @@ def prompt_for_key(provider):
     if not sys.stdin.isatty():
         return None
     try:
-        key = getpass.getpass(f"Enter your {provider} API key (input is hidden): ").strip()
+        key = clean_key(getpass.getpass(f"Enter your {provider} API key (input is hidden): "))
         if not key:
             return None
         save = console.input(rf"Save it to {escape(str(CONFIG_PATH))} for next time? (stored as plain text) \[y/N]: ").strip().lower()
@@ -462,13 +502,17 @@ def prompt_custom(model=None, key=None):
         while not model:
             model = console.input("Model name (exactly as the provider names it): ").strip()
         if not key:
-            key = getpass.getpass("API key (input is hidden; leave blank if the server needs none): ").strip() or "none"
-        save = console.input(rf"Save these settings to {escape(str(CONFIG_PATH))}? (key is stored as plain text) \[y/N]: ").strip().lower()
+            key = clean_key(getpass.getpass("API key (input is hidden; leave blank only for servers that need none): "))
+            if not key and not is_local_url(url):
+                console.print("[yellow]Hosted providers almost always need a key. Paste it now, or press Enter again to continue without one.[/]")
+                key = clean_key(getpass.getpass("API key (hidden): "))
+            key = key or "none"
+        save = console.input(rf"Save these settings as your default in {escape(str(CONFIG_PATH))}? (key is stored as plain text) \[y/N]: ").strip().lower()
     except (EOFError, KeyboardInterrupt):
         sys.exit("\nCancelled.")
     if save in ("y", "yes"):
-        save_provider("custom", base_url=url, model=model, api_key=key)
-        console.print(f"[dim]Saved. Use it again with: pycode --provider custom[/]")
+        save_provider("custom", make_default=True, base_url=url, model=model, api_key=key)
+        console.print("[dim]Saved. pycode will start with this provider from now on.[/]")
     return url, key, model
 
 
@@ -500,8 +544,7 @@ def resolve(provider, cfg, args, ask_key=False):
         if provider == "custom":
             sys.exit("No custom provider saved yet. Use /custom, or start with: pycode --choose")
         sys.exit(f"Unknown provider '{provider}'. Use one of {', '.join(PROVIDERS)}, 'custom', or set base_url in {CONFIG_PATH}.")
-    is_local = (urlparse(base_url).hostname or "") in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
-    needs_key = provider not in ("ollama", "lmstudio") and not is_local
+    needs_key = provider not in ("ollama", "lmstudio") and not is_local_url(base_url)
     key = args.api_key
     if not key and not ask_key:
         key = (os.environ.get(env_var) if env_var else None) or pcfg.get("api_key")
@@ -515,17 +558,19 @@ def resolve(provider, cfg, args, ask_key=False):
     model = args.model or pcfg.get("model") or default_model
     if not model:
         sys.exit(f"No model set for '{provider}'. Pass --model or set providers.{provider}.model in {CONFIG_PATH}.")
-    return base_url, key, model
+    return base_url, clean_key(key), model
 
 
-HELP = """[bold]Commands[/]
+HELP ="""[bold]Commands[/]
   /help                show this help
   /mode ask|edits|auto permission mode (ask = confirm edits+shell, edits = auto-accept edits, auto = no prompts)
-  /models [filter]     list the models your provider offers
-  /model <name>        switch model
-  /provider <name>     switch provider
+  /models \\[filter]     list the models your provider offers
+  /model <name>        switch model (this session only)
+  /provider <name>     switch provider (this session only)
   /custom              enter your own base URL, model name and API key
+  /save                make the current provider and model your default
   /test                check what your provider supports (plain, streaming, tool calling)
+  /debug               toggle printing of every HTTP request and response (secrets redacted)
   /compact            drop old tool output to free context
   /clear               reset the conversation
   /exit                quit
@@ -557,6 +602,9 @@ def run_checks(agent):
         ("tool calling", dict(stream=False, tools=TOOL_SCHEMAS)),
         ("streaming + tools", dict(stream=True, tools=TOOL_SCHEMAS)),
     ]
+    k = agent.api_key
+    shown = "NONE (no key is being sent)" if not k or k == "none" else f"set, {len(k)} characters, ends in ...{k[-4:]}"
+    console.print(f"Testing {agent.base_url}  model {agent.model}  key: {shown}", markup=False, highlight=False)
     results = {}
     for name, kw in checks:
         try:
@@ -585,7 +633,7 @@ def run_checks(agent):
 
 def switch_provider(agent, provider, url, key, model):
     agent.provider, agent.base_url, agent.api_key, agent.model = provider, url, key, model
-    agent.client = OpenAI(api_key=key or "not-needed", base_url=url)
+    agent.client = make_client(key, url, agent.debug)
 
 
 def repl(agent, cfg, args):
@@ -630,6 +678,16 @@ def repl(agent, cfg, args):
                 console.print("[dim]Switch with /model <name>[/]")
             elif cmd == "test":
                 run_checks(agent)
+            elif cmd == "debug":
+                agent.debug = not agent.debug
+                agent.client = make_client(agent.api_key, agent.base_url, agent.debug)
+                console.print(f"HTTP debug output: {'on' if agent.debug else 'off'}")
+            elif cmd == "save":
+                fields = {"model": agent.model}
+                if agent.provider not in PROVIDERS:  # custom: keep the connection details too
+                    fields.update(base_url=agent.base_url, api_key=agent.api_key or "none")
+                save_provider(agent.provider, make_default=True, **fields)
+                console.print(f"Saved. Next time pycode starts with {escape(agent.provider)} / {escape(agent.model)}.")
             elif cmd == "custom":
                 try:
                     url, key, model = prompt_custom()
@@ -681,6 +739,7 @@ def _main():
     ap = argparse.ArgumentParser(description="Claude Code-style coding agent for any OpenAI-compatible API or local model")
     ap.add_argument("-p", "--prompt", help="run one prompt non-interactively and exit")
     ap.add_argument("--provider", help=f"one of: {', '.join(PROVIDERS)}, or 'custom' (with --base-url, or entered interactively)")
+    ap.add_argument("--debug", action="store_true", help="print every HTTP request and response (secrets redacted)")
     ap.add_argument("--choose", action="store_true", help="show the provider menu even if a default provider is saved")
     ap.add_argument("--model")
     ap.add_argument("--base-url")
@@ -719,7 +778,7 @@ def _main():
             args.base_url, args.api_key, args.model = prompt_custom(args.model, args.api_key)
     base_url, key, model = resolve(provider, cfg, args, ask_key=args.ask_key)
     mode = args.mode or cfg.get("mode", "ask")
-    agent = Agent(provider, model, base_url, key, mode, int(cfg.get("context_chars", 400_000)))
+    agent = Agent(provider, model, base_url, key, mode, int(cfg.get("context_chars", 400_000)), debug=args.debug)
 
     if args.prompt:
         agent.run_turn(args.prompt)
