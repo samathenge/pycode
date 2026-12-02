@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 try:
     import readline  # noqa: F401  (input history on Unix)
@@ -410,9 +411,13 @@ def load_config():
 
 
 def save_key(provider, key):
-    """Store the key in the config file, readable only by the current user."""
+    save_provider(provider, api_key=key)
+
+
+def save_provider(provider, **fields):
+    """Store provider settings in the config file, readable only by the current user."""
     cfg = load_config()
-    cfg.setdefault("providers", {}).setdefault(provider, {})["api_key"] = key
+    cfg.setdefault("providers", {}).setdefault(provider, {}).update(fields)
     cfg.setdefault("provider", provider)
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(CONFIG_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -441,11 +446,38 @@ def prompt_for_key(provider):
     return key
 
 
+def prompt_custom(model=None, key=None):
+    """Ask for the base URL, model name and API key of any OpenAI-compatible provider."""
+    if not sys.stdin.isatty():
+        sys.exit("Custom provider setup needs a terminal. Pass --base-url, --model and --api-key instead.")
+    try:
+        console.print("[bold]Custom provider[/] [dim](any OpenAI-compatible API)[/]")
+        while True:
+            url = console.input("Base URL (e.g. https://api.example.com/v1): ").strip().strip("'\"").rstrip("/")
+            if url.startswith(("http://", "https://")):
+                break
+            console.print("[red]The URL must start with http:// or https://[/]")
+        if url.endswith("/chat/completions"):  # people often paste the full endpoint
+            url = url[: -len("/chat/completions")]
+        while not model:
+            model = console.input("Model name (exactly as the provider names it): ").strip()
+        if not key:
+            key = getpass.getpass("API key (input is hidden; leave blank if the server needs none): ").strip() or "none"
+        save = console.input(rf"Save these settings to {escape(str(CONFIG_PATH))}? (key is stored as plain text) \[y/N]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        sys.exit("\nCancelled.")
+    if save in ("y", "yes"):
+        save_provider("custom", base_url=url, model=model, api_key=key)
+        console.print(f"[dim]Saved. Use it again with: pycode --provider custom[/]")
+    return url, key, model
+
+
 def pick_provider():
-    names = list(PROVIDERS)
+    names = list(PROVIDERS) + ["custom"]
     console.print("[bold]Choose a provider:[/]")
     for i, n in enumerate(names, 1):
-        console.print(f"  {i}. {n}")
+        note = "  [dim](enter your own base URL, model and key)[/]" if n == "custom" else ""
+        console.print(f"  {i}. {n}{note}")
     while True:
         try:
             ans = console.input("Number or name: ").strip().lower()
@@ -453,7 +485,7 @@ def pick_provider():
             sys.exit("\nCancelled.")
         if ans.isdigit() and 1 <= int(ans) <= len(names):
             return names[int(ans) - 1]
-        if ans in PROVIDERS:
+        if ans in names:
             return ans
         console.print("[red]Not a valid choice.[/]")
 
@@ -465,13 +497,18 @@ def resolve(provider, cfg, args, ask_key=False):
     default_url, env_var, default_model = PROVIDERS.get(provider, (None, None, None))
     base_url = args.base_url or pcfg.get("base_url") or default_url
     if not base_url:
-        sys.exit(f"Unknown provider '{provider}'. Use one of {', '.join(PROVIDERS)} or set base_url in {CONFIG_PATH}.")
-    needs_key = provider not in ("ollama", "lmstudio") and not base_url.startswith("http://localhost")
+        if provider == "custom":
+            sys.exit("No custom provider saved yet. Use /custom, or start with: pycode --choose")
+        sys.exit(f"Unknown provider '{provider}'. Use one of {', '.join(PROVIDERS)}, 'custom', or set base_url in {CONFIG_PATH}.")
+    is_local = (urlparse(base_url).hostname or "") in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+    needs_key = provider not in ("ollama", "lmstudio") and not is_local
     key = args.api_key
     if not key and not ask_key:
         key = (os.environ.get(env_var) if env_var else None) or pcfg.get("api_key")
     if not key and needs_key:
         key = prompt_for_key(provider)
+        if not key and provider == "custom":
+            key = "none"  # some self-hosted servers need no key
         if not key:
             hint = f"set {env_var}" if env_var else f"add providers.{provider}.api_key to {CONFIG_PATH}"
             sys.exit(f"No API key for '{provider}'. {hint}, or pass --api-key.")
@@ -484,12 +521,19 @@ def resolve(provider, cfg, args, ask_key=False):
 HELP = """[bold]Commands[/]
   /help                show this help
   /mode ask|edits|auto permission mode (ask = confirm edits+shell, edits = auto-accept edits, auto = no prompts)
+  /models [filter]     list the models your provider offers
   /model <name>        switch model
   /provider <name>     switch provider
-  /compact             drop old tool output to free context
+  /custom              enter your own base URL, model name and API key
+  /compact            drop old tool output to free context
   /clear               reset the conversation
   /exit                quit
 [dim]Ctrl-C interrupts the current turn. Put project notes in PYCODE.md.[/]"""
+
+
+def switch_provider(agent, provider, url, key, model):
+    agent.provider, agent.base_url, agent.api_key, agent.model = provider, url, key, model
+    agent.client = OpenAI(api_key=key or "not-needed", base_url=url)
 
 
 def repl(agent, cfg, args):
@@ -519,12 +563,36 @@ def repl(agent, cfg, args):
             elif cmd == "model" and rest:
                 agent.model = rest
                 console.print(f"Model: {rest}")
+            elif cmd == "models":
+                try:
+                    ids = sorted(m.id for m in agent.client.models.list())
+                except Exception as e:
+                    console.print(f"[red]Could not list models: {type(e).__name__}: {escape(str(e))}[/]")
+                    continue
+                if rest:
+                    ids = [i for i in ids if rest.lower() in i.lower()]
+                shown = ids[:100]
+                console.print("\n".join(shown) or "No models found.", markup=False, highlight=False)
+                if len(ids) > len(shown):
+                    console.print(f"[dim]... {len(ids) - len(shown)} more. Narrow it with /models <text>[/]")
+                console.print("[dim]Switch with /model <name>[/]")
+            elif cmd == "custom":
+                try:
+                    url, key, model = prompt_custom()
+                except SystemExit as e:
+                    console.print(escape(str(e)))
+                    continue
+                switch_provider(agent, "custom", url, key, model)
+                console.print(f"Provider: custom, model: {escape(model)}")
             elif cmd == "provider" and rest:
                 ns = argparse.Namespace(base_url=None, api_key=None, model=None)
-                url, key, model = resolve(rest, cfg, ns)
-                agent.provider, agent.base_url, agent.api_key, agent.model = rest, url, key, model
-                agent.client = OpenAI(api_key=key or "not-needed", base_url=url)
-                console.print(f"Provider: {rest}, model: {model}")
+                try:
+                    url, key, model = resolve(rest, load_config(), ns)
+                except SystemExit as e:
+                    console.print(f"[red]{escape(str(e))}[/]")
+                    continue
+                switch_provider(agent, rest, url, key, model)
+                console.print(f"Provider: {escape(rest)}, model: {escape(model)}")
             elif cmd == "compact":
                 agent.context_chars, saved = 0, agent.context_chars
                 agent.compact_if_needed()
@@ -537,16 +605,27 @@ def repl(agent, cfg, args):
             agent.run_turn(line)
         except Exception as e:  # API errors, network errors, etc.
             console.print(f"[red]Error: {type(e).__name__}: {escape(str(e))}[/]")
+            if "404" in str(e):
+                console.print("[dim]Tip: the model name may be wrong or retired. /models lists what your provider offers; then /model <name>.[/]")
             if agent.messages and agent.messages[-1]["role"] == "user":
                 agent.messages.pop()  # keep history valid so the user can retry
 
 
 def main():
+    try:
+        _main()
+    except KeyboardInterrupt:
+        console.print("\nCancelled.")
+        sys.exit(130)
+
+
+def _main():
     global ROOT, ALLOW_OUTSIDE
     cfg = load_config()
     ap = argparse.ArgumentParser(description="Claude Code-style coding agent for any OpenAI-compatible API or local model")
     ap.add_argument("-p", "--prompt", help="run one prompt non-interactively and exit")
-    ap.add_argument("--provider", help=f"one of: {', '.join(PROVIDERS)} (or a custom name with --base-url)")
+    ap.add_argument("--provider", help=f"one of: {', '.join(PROVIDERS)}, or 'custom' (with --base-url, or entered interactively)")
+    ap.add_argument("--choose", action="store_true", help="show the provider menu even if a default provider is saved")
     ap.add_argument("--model")
     ap.add_argument("--base-url")
     ap.add_argument("--api-key", help="prefer the prompt, env vars or the config file; this shows up in shell history")
@@ -561,13 +640,15 @@ def main():
     ROOT = Path.cwd().resolve()
     ALLOW_OUTSIDE = args.allow_outside
 
-    provider = args.provider or cfg.get("provider")
+    provider = args.provider or (None if args.choose else cfg.get("provider"))
+    via_menu = False
     if not provider:
         if args.base_url:
             provider = "custom"
         elif sys.stdin.isatty() and not args.prompt:
             provider = pick_provider()
-            if not args.model:
+            via_menu = True
+            if provider != "custom" and not args.model:
                 default_model = PROVIDERS[provider][2]
                 try:
                     ans = console.input(f"Model \\[{escape(default_model)}]: ").strip()
@@ -576,6 +657,10 @@ def main():
                 args.model = ans or None
         else:
             provider = "openai"
+    if provider == "custom" and sys.stdin.isatty() and not args.prompt:
+        saved = cfg.get("providers", {}).get("custom", {})
+        if via_menu or not (args.base_url or saved.get("base_url")):
+            args.base_url, args.api_key, args.model = prompt_custom(args.model, args.api_key)
     base_url, key, model = resolve(provider, cfg, args, ask_key=args.ask_key)
     mode = args.mode or cfg.get("mode", "ask")
     agent = Agent(provider, model, base_url, key, mode, int(cfg.get("context_chars", 400_000)))

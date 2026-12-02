@@ -18,6 +18,20 @@ python pycode.py --provider groq  # skip the menu; asks for the key if none is s
 python pycode.py --ask-key        # always ask for the key, ignoring env vars/config
 ```
 
+### Using a provider that isn't in the list
+
+Pick **custom** in the menu (or run `pycode --choose` to bring the menu back, or `/custom` inside a session). You enter three things:
+
+1. **Base URL**: the provider's OpenAI-compatible endpoint, e.g. `https://api.example.com/v1`. If you paste the full `.../chat/completions` URL, the ending is trimmed for you.
+2. **Model name**: exactly as the provider names it.
+3. **API key**: hidden as you type. Leave it blank for servers that need none.
+
+You can save these, then start it again later with `pycode --provider custom`. Without the menu: `pycode --provider custom --base-url https://api.example.com/v1 --model my-model`.
+
+### Picking a valid model
+
+Model names change often. Inside a session, `/models` lists what your provider offers (`/models llama` filters), and `/model <name>` switches to one. A "404 model not found" error means the name is wrong or retired.
+
 A saved key goes in `~/.pycode/config.json` as plain text (file permissions set to owner-only). Say no at the save prompt to be asked every run.
 
 Other ways to supply a key:
@@ -76,7 +90,7 @@ File tools are restricted to the project directory (override with `--allow-outsi
 
 ## Slash commands
 
-`/help`, `/mode`, `/model`, `/provider`, `/compact`, `/clear`, `/exit`. Ctrl-C interrupts the current turn.
+`/help`, `/mode`, `/models`, `/model`, `/provider`, `/custom`, `/compact`, `/clear`, `/exit`. Ctrl-C interrupts the current turn.
 
 ## Project instructions
 
