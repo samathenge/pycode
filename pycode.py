@@ -32,7 +32,7 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.syntax import Syntax
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 CONFIG_PATH = Path.home() / ".pycode" / "config.json"
 MAX_STEPS = 40            # max model calls per user message
 MAX_TOOL_OUTPUT = 20_000  # chars returned to the model per tool call
