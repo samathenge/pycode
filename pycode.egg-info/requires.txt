@@ -1,2 +1,8 @@
 openai>=1.40
 rich>=13.0
+send2trash>=1.8
+httpx>=0.24
+
+[dev]
+pytest>=7
+pexpect>=4.8

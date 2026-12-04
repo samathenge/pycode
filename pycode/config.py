@@ -1,0 +1,40 @@
+"""User config (~/.pycode/config.json) and per-project settings (<project>/.pycode/settings.json)."""
+import json
+import os
+from pathlib import Path
+
+CONFIG_DIR = Path.home() / ".pycode"
+CONFIG_PATH = CONFIG_DIR / "config.json"
+
+
+def load_json(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_json_private(path, data):
+    """Write JSON readable only by the current user (permissions are a no-op on Windows)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def load_config():
+    return load_json(CONFIG_PATH)
+
+
+def write_config(cfg):
+    write_json_private(CONFIG_PATH, cfg)
+
+
+def project_settings_path(root):
+    return Path(root) / ".pycode" / "settings.json"

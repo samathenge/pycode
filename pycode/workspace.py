@@ -1,0 +1,60 @@
+"""Workspace: the project folder plus everything the tools share (path safety, which files
+the model has read, checkpoints, the shell)."""
+import os
+from pathlib import Path
+
+from .checkpoints import Checkpoints
+from .errors import ToolError
+from .shell import ShellManager
+
+
+class Workspace:
+    def __init__(self, root=None, allow_outside=False, shell="auto", checkpoint_base=None, on_output=None):
+        self.root = Path(root or Path.cwd()).resolve()
+        self.allow_outside = allow_outside
+        self.on_output = on_output          # called with each line of live shell output
+        self.shell = ShellManager(self.root, allow_outside=allow_outside, pref=shell)
+        self.checkpoints = Checkpoints(self.root, base=checkpoint_base)
+        self._known = {}                    # path -> (mtime_ns, size) as of the last read/write by the agent
+
+    # -- paths -----------------------------------------------------------------
+    def safe_path(self, p):
+        full = Path(p) if os.path.isabs(p) else self.root / p
+        full = full.resolve()
+        if not self.allow_outside and full != self.root and self.root not in full.parents:
+            raise ToolError(f"Path is outside the project directory: {p}")
+        return full
+
+    def rel(self, p):
+        try:
+            return Path(p).relative_to(self.root).as_posix()
+        except ValueError:
+            return str(p)
+
+    # -- read-before-edit tracking ------------------------------------------------
+    @staticmethod
+    def _stamp(p):
+        st = Path(p).stat()
+        return (st.st_mtime_ns, st.st_size)
+
+    def mark_known(self, p):
+        try:
+            self._known[Path(p)] = self._stamp(p)
+        except OSError:
+            self._known.pop(Path(p), None)
+
+    def forget(self, p):
+        self._known.pop(Path(p), None)
+
+    def require_fresh(self, p, verb):
+        """An existing file may only be changed if the model has read it and it hasn't changed since."""
+        p = Path(p)
+        name = self.rel(p)
+        if p not in self._known:
+            raise ToolError(f"You have not read {name} yet. Use read_file on it before you {verb} it.")
+        try:
+            changed = self._stamp(p) != self._known[p]
+        except OSError:
+            changed = True
+        if changed:
+            raise ToolError(f"{name} changed on disk since you last read it. Use read_file again before you {verb} it.")

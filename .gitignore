@@ -1,7 +1,6 @@
-@"
 __pycache__/
-*.pyc
-.env
-.venv/
-config.json
-"@ | Set-Content .gitignore
+*.egg-info/
+.pytest_cache/
+.pycode/
+build/
+dist/

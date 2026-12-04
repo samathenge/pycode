@@ -1,2 +1,2 @@
 [console_scripts]
-pycode = pycode:main
+pycode = pycode.cli:main
