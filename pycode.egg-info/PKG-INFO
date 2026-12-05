@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pycode
-Version: 0.3.0
+Version: 0.4.0.dev3
 Summary: A Claude Code-style terminal coding agent for any OpenAI-compatible API or local model
 License: MIT
 Requires-Python: >=3.9
@@ -89,6 +89,7 @@ Default model names go stale quickly, so pass `--model` or set one in the config
 {
   "provider": "groq",
   "mode": "ask",
+  "save_sessions": true,
   "providers": {
     "groq":   { "api_key": "gsk_...", "model": "llama-3.3-70b-versatile" },
     "ollama": { "model": "qwen2.5-coder:7b" },
@@ -97,11 +98,11 @@ Default model names go stale quickly, so pass `--model` or set one in the config
 }
 ```
 
-Priority: command-line flags > environment variables > config file > defaults. Env vars are safer than putting keys in the config file or on the command line.
+Priority: command-line flags > environment variables > config file > defaults. Project settings (`<project>/.pycode/settings.json`, may be committed) currently hold permission rules only; never put keys there. Env vars are safer than putting keys in the config file or on the command line.
 
 ## Tools the model gets
 
-`read_file`, `write_file`, `edit_file` (exact string replace), `list_dir`, `glob`, `grep`, `bash` (with `background` mode), `bash_output`, `bash_kill`, `delete_file`, and `exit_plan_mode` (plan mode only).
+`read_file`, `write_file`, `edit_file` (exact string replace), `list_dir`, `glob`, `grep`, `bash` (with `background` mode), `bash_output`, `bash_kill`, `delete_file`, `todo_write` (the model's to-do list), and `exit_plan_mode` (plan mode only).
 
 **Read before edit.** The model must `read_file` an existing file before it can edit or overwrite it, and if the file changed on disk since it was read (you edited it, a tool rewrote it), the edit is refused until it reads again. Line endings (CRLF/LF) are preserved.
 
@@ -116,7 +117,9 @@ Priority: command-line flags > environment variables > config file > defaults. E
 
 Switch with `/mode <name>`, `/plan`, or `--mode`.
 
-At a prompt: `y` allow, `n` deny, `a` always allow *that kind of call* for this session, `p` save that rule to the project (`.pycode/settings.json`), or type feedback to deny and tell the model why.
+At a prompt: `y` allow, `n` deny, `a` always allow *that kind of call* for this session, `p` save that rule to the project (`.pycode/settings.json`), or type feedback to deny and tell the model why. The prompt shows the exact rule `a` and `p` would add. They can differ: `a` for a file edit is tool-wide for this session only (`edit_file`), while `p` saves a rule limited to the file's folder (`edit_file(src/*)`, or the exact path for a top-level file), so a saved rule never silently allows edits everywhere.
+
+**Interpreters never get a blanket rule.** After you approve `python hello.py`, the offered rule is `bash(python hello.py*)`, not `bash(python*)` (which would also run `python -c "..."` without asking). For `python -m pytest` it is `bash(python -m pytest*)`. For inline code (`-c`, `-e`, `-Command`, `-EncodedCommand`, `cmd /c`, quoted arguments, or options before the script) and for launchers that run another command (`env`, `sudo`, `xargs`, `nohup`, `wsl`, ...) no `a`/`p` choice is offered at all. This applies to `python`/`py`, `node`, `deno`, `bun`, `ruby`, `perl`, `php`, `java`, `bash`/`sh`/`zsh`, `cmd`, `powershell`/`pwsh` and similar, however the program is spelled (`python3.12`, `C:\\Python\\python.exe`).
 
 ### Rules
 
@@ -130,7 +133,15 @@ Rules say what is always allowed or always blocked, without asking:
 /permissions                      # list rules;  /permissions rm <rule>  removes one
 ```
 
+If you type a broad interpreter rule yourself, for example `/allow bash(python*)`, pycode adds it (it is your choice) and prints a one-line warning that it allows running any Python code.
+
 `tool(pattern)` uses `*` and `?` wildcards; the target is the command for `bash` and the path for file tools. A bare tool name (`edit_file`) matches every call. **Deny beats allow beats ask.** For shell commands, an allow rule only applies when *every* part of a chained command (`a && b | c`) matches an allow rule, and never for commands with `$(...)`, backticks, redirects or newlines; deny rules match any part. Allow rules are a convenience, not a sandbox.
+
+### Text encodings and line endings
+
+Project text is not assumed to be UTF-8. On Windows, PowerShell 5.1 (`>`, `>>`, `Out-File`, `Set-Content`), Notepad and older tools create UTF-16, UTF-8-with-BOM and cp1252 files, and pycode reads them everywhere: `read_file`, `edit_file`, `write_file` over an existing file, `grep`, `@file`, memory files and the settings files. An existing file is detected by its BOM (UTF-8, UTF-16 LE/BE, UTF-32 LE/BE), then as strict UTF-8, then as cp1252 (latin-1 only if cp1252 can't decode a byte). A file with NUL bytes and no BOM (including UTF-16 saved without a BOM) is treated as binary and refused with a "binary?" error; `grep` skips it.
+
+When an existing file is edited or overwritten, it is written back in the **same encoding, BOM and line endings** it had (CRLF or LF). If the new text has characters that encoding can't represent (for example `日本` in a cp1252 file) the edit is refused before you are asked to approve it, and nothing is written; converting a file to UTF-8 is left to you. New files are UTF-8 without a BOM. `read_file` and `@file` tell the model when a file isn't plain UTF-8, and on PowerShell the system prompt tells it to create text files with `write_file` rather than `>` / `Out-File`. `/undo` restores the original bytes exactly. Mixed line endings inside one file are normalised to one style (CRLF if the file contains any CRLF, otherwise LF) when that file is written.
 
 ### Plan mode
 
@@ -152,11 +163,57 @@ File tools are restricted to the project directory (override with `--allow-outsi
 
 ## Slash commands
 
-`/help`, `/mode`, `/plan`, `/undo`, `/checkpoints`, `/permissions`, `/allow`, `/deny`, `/context`, `/window`, `/compact [focus]`, `/jobs`, `/kill`, `/models`, `/model`, `/provider`, `/custom`, `/save`, `/test`, `/debug`, `/clear`, `/exit`. Ctrl-C interrupts the current turn.
+`/help`, `/mode`, `/plan`, `/undo`, `/checkpoints`, `/permissions`, `/allow`, `/deny`, `/context`, `/window`, `/compact [focus]`, `/jobs`, `/kill`, `/models`, `/model`, `/provider`, `/custom`, `/save`, `/test`, `/debug`, `/todos`, `/init`, `/memory`, `/resume`, `/sessions`, `/clear`, `/exit`. Ctrl-C interrupts the current turn.
+
+Command-line flags for sessions: `--continue` (resume the newest saved conversation for this folder) `--resume [id]` (pick one, or give its id; needs a terminal), and `--no-session` (don't save this conversation).
+
+## Working context
+
+### To-do list
+
+For tasks with three or more steps the model keeps a checklist with `todo_write` (it sends the full list each time). pycode prints it after every update: `[ ]` pending, `[>]` in progress, `[x]` done. `/todos` shows the current list. `todo_write` needs no approval and also works in plan mode, because it only changes an in-memory list. The list is saved with the session and cleared by `/clear`.
+
+### `@file` references
+
+Write `@src/app.py` (or `@"my folder/a file.txt"` for spaces) in a prompt and pycode appends the file's contents to your message, so the model doesn't need a `read_file` call. A folder (`@src`) adds a directory listing. Limits: 5 references per message, 20,000 characters per file (a longer file is cut and marked TRUNCATED; the model is told to use `read_file` for the rest). A file that was fully included counts as read for read-before-edit; a truncated one does not. Paths must be inside the project (unless `--allow-outside`). A reference to a path that doesn't exist is left as typed with a warning; a bare word such as `@property` or an email address is ignored without a warning.
+
+### Memory files: `PYCODE.md`
+
+Instructions for the agent, loaded into the system prompt in this order:
+
+1. `~/.pycode/PYCODE.md`: yours, for every project (capped at 4,000 characters)
+2. the first of `PYCODE.md`, `AGENTS.md`, `CLAUDE.md` in the project root (capped at 8,000 characters)
+
+A line `@import docs/style.md` inside a memory file is replaced by that file's contents. The path is relative to the memory file, must stay inside the memory file's folder, and imports are one level deep (an imported file's own `@import` lines are not followed). The caps include the imported text. `/memory` shows what is loaded.
+
+`/init` asks the model to explore the project and write a `PYCODE.md` (build/test commands, architecture, conventions) with `write_file`, so you approve the write like any other. If a memory file already exists, the model is told to update it. `/init` doesn't run in plan mode.
+
+A line that starts with `# ` (hash and a space) is a quick note: pycode asks whether to append it to the project memory file, to `~/.pycode/PYCODE.md`, or to send it to the model as an ordinary prompt; anything else cancels. The note applies from the next message.
+
+### Git awareness
+
+If the project folder is inside a git repository, the system prompt gets a short snapshot at session start (and after `/clear`): branch, clean or dirty, the last 5 commit subjects and up to 10 changed paths. It is a snapshot and the model is told so. `glob`, `grep` and `list_dir` respect `.gitignore` (they list tracked files plus untracked files that aren't ignored; `.git`, `node_modules` and `__pycache__` are always skipped). `glob` and `grep` also always skip the folders `.git`, `node_modules`, `__pycache__`, `.venv`, `venv`, `.idea`, `dist`, `build`, `.pytest_cache` and `.mypy_cache`, even inside a repository and even for files git tracks there (a file that is merely *named* like one of them is not skipped). `list_dir` still shows such folders, as before. Outside a repository, or if git is missing, slow, or can't run, pycode uses a plain walk with the same skip list and no `.gitignore`. If git is installed and a `.git` folder exists but git refuses to run (typically "dubious ownership" on another drive or a network share), pycode prints one dim line at startup saying `.gitignore` is not applied and showing the `git config --global --add safe.directory <path>` command you can run yourself if you trust the folder; pycode never runs it or changes your git config. pycode never changes your git configuration.
+
+### Saved sessions
+
+> **Privacy: read this.** A saved session is a plain, **unencrypted** JSON file in `~/.pycode/sessions/<project-hash>/<timestamp>.json` (`<project-hash>` is derived from the project folder). It contains the *whole conversation*: your prompts, the model's replies, **every tool output** (file contents the model read, command output), anything you inlined with `@file`, the provider and model names, the working directory and the to-do list. If the model read a `.env` file or printed a secret, that text is in the session file. The API key itself is never written. pycode asks for `0600` permissions, but that does nothing on Windows: there the file is protected only by your user profile folder's permissions. Anyone who can read your profile folder (or a backup of it) can read your sessions.
+
+To turn saving off: start with `pycode --no-session`, or set `"save_sessions": false` in `~/.pycode/config.json`. With saving off nothing is written, and `--continue`, `--resume` and `/resume` say so instead of resuming. To see or remove what is already saved: `/sessions` lists this folder's sessions (id, date, messages, first prompt) and `/sessions clear` asks for confirmation, then moves this folder's session files to the Recycle Bin / Trash (never a permanent delete; it needs the `send2trash` package, and if it can't, nothing is removed). After a successful clear, saving stays off for the rest of that session so the open conversation isn't written straight back.
+
+Otherwise, the newest 30 sessions per project are kept. The system prompt is not stored; it is rebuilt on resume so it reflects your current memory files and git state.
+
+```
+pycode --continue        # resume the newest session for this folder
+pycode --resume          # pick one (date, first prompt, message count)
+pycode --resume 20261204 # or give an id / id prefix
+pycode --no-session      # don't save this conversation
+```
+
+Inside a session, `/resume` switches to another saved conversation of this folder. `/clear` starts a new session and leaves the old one on disk. On resume pycode repairs or trims a broken history (a tool call with no answer, two user messages in a row, a dangling last prompt) and says what it dropped; if nothing usable is left it refuses with a message. Which files the model has read is **not** restored, so it must read a file again before editing it. Shell-made changes and checkpoints are not part of a session.
 
 ## Project instructions
 
-Put notes for the agent in `PYCODE.md` (or `AGENTS.md` / `CLAUDE.md`) in the project root. It is added to the system prompt.
+See "Memory files" above: notes in `PYCODE.md` (or `AGENTS.md` / `CLAUDE.md`) in the project root are added to the system prompt.
 
 ## Context management
 

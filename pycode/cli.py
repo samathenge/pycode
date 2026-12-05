@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import config, ui
+from . import config, gitinfo, sessions, ui
 from .agent import Agent
 from .permissions import PermissionManager
 from .providers import PROVIDERS, is_local_url, pick_provider, prompt_custom, resolve
@@ -28,6 +28,10 @@ def build_parser():
     ap.add_argument("--window", type=int, help="the model's context window in tokens (default 100000, or 16000 for local models)")
     ap.add_argument("--shell", choices=["auto", "bash", "sh", "powershell", "cmd"], help="shell for the bash tool (default: PowerShell on Windows, bash elsewhere)")
     ap.add_argument("--dir", help="project directory (default: current)")
+    grp = ap.add_mutually_exclusive_group()
+    grp.add_argument("--continue", dest="continue_session", action="store_true", help="continue the most recent saved conversation for this folder")
+    grp.add_argument("--resume", nargs="?", const="", metavar="ID", help="pick a saved conversation for this folder to continue (or give its id)")
+    ap.add_argument("--no-session", action="store_true", help="don't save this conversation to disk (also: \"save_sessions\": false in config.json)")
     ap.add_argument("--allow-outside", action="store_true", help="let tools touch files outside the project dir")
     return ap
 
@@ -89,10 +93,51 @@ def _main(argv=None):
     agent = Agent(provider, model, base_url, key, ws, perms, mode=mode,
                   window=default_window(cfg, provider, base_url, args), debug=args.debug,
                   block_shell_delete=not cfg.get("allow_shell_delete", False))
+    agent.sessions = sessions.SessionStore(ws.root)
+    agent.save_sessions = not args.no_session and cfg.get("save_sessions", True) is not False
+    note = gitinfo.refusal_notice(ws.root)
+    if note:
+        ui.console.print(note, style="dim", markup=False, highlight=False)
+    intro = restore_session(agent, args)
     if args.prompt:
+        for line in intro or []:
+            ui.console.print(escape(line))
         agent.run_turn(args.prompt)
     else:
-        repl(agent)
+        repl(agent, intro)
+
+
+SAVING_OFF = "Saving sessions is turned off (--no-session or save_sessions: false)."
+
+
+def restore_session(agent, args):
+    """Handle --continue / --resume. Returns lines to show after the banner (or None)."""
+    if not (args.continue_session or args.resume is not None):
+        return None
+    if not agent.save_sessions:
+        return [SAVING_OFF + " There is nothing to continue; starting a new conversation."]
+    store = agent.sessions
+    infos = store.list()
+    if args.continue_session:
+        info = infos[0] if infos else None
+        if info is None:
+            return ["No saved conversation for this folder yet; starting a new one."]
+    elif args.resume:
+        info = next((i for i in infos if i.id == args.resume or i.id.startswith(args.resume)), None)
+        if info is None:
+            sys.exit(f"No saved session matching '{args.resume}' for this folder.")
+    else:
+        if args.prompt or not sys.stdin.isatty():
+            sys.exit("--resume needs a terminal to show the picker. Use --continue, or --resume <id>.")
+        if not infos:
+            return ["No saved conversation for this folder yet; starting a new one."]
+        info = sessions.pick(infos, lambda q: ui.console.input(q), lambda t: ui.console.print(t, markup=False, highlight=False))
+        if info is None:
+            return ["Nothing chosen; starting a new conversation."]
+    try:
+        return [agent.resume(info)]
+    except ValueError as e:
+        return [f"Could not resume ({e}); starting a new conversation."]
 
 
 if __name__ == "__main__":

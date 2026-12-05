@@ -15,6 +15,7 @@ class Workspace:
         self.on_output = on_output          # called with each line of live shell output
         self.shell = ShellManager(self.root, allow_outside=allow_outside, pref=shell)
         self.checkpoints = Checkpoints(self.root, base=checkpoint_base)
+        self.todos = []                     # the model's to-do list: [{content, status}]
         self._known = {}                    # path -> (mtime_ns, size) as of the last read/write by the agent
 
     # -- paths -----------------------------------------------------------------

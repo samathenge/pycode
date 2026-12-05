@@ -8,6 +8,8 @@ import httpx
 import openai
 
 from . import context as ctx
+from . import gitinfo, memory, mentions
+from . import todos as todos_mod
 from . import tools as T
 from . import ui
 from .errors import ToolError
@@ -24,12 +26,15 @@ PLAN_NOTE = ("[Plan mode is ON. You can only read and search; you cannot edit fi
 
 def build_system_prompt(ws):
     root = ws.root
+    ps_hint = ("\n- On Windows PowerShell 5.1, `>`, `>>` and `Out-File` write UTF-16 files. Create or change text files with write_file/edit_file "
+               "(or `Set-Content -Encoding utf8`), not with redirection."
+               if ws.shell.spec.name == "powershell" else "")
     prompt = f"""You are pycode, an interactive command-line coding agent. You help the user with software engineering tasks by reading, searching, editing and running code in their project using the provided tools.
 
 Environment:
 - Working directory: {root}
 - Platform: {platform.system()} ({platform.release()})
-- Shell for the bash tool: {ws.shell.spec.label}. The working directory persists between bash calls; environment variables do not.
+- Shell for the bash tool: {ws.shell.spec.label}. The working directory persists between bash calls; environment variables do not.{ps_hint}
 
 Guidelines:
 - Be concise and direct. Do the task; don't narrate every step.
@@ -43,12 +48,13 @@ Guidelines:
 - If the user denies a tool call, do not retry it; ask what they'd prefer.
 - In plan mode you may only read; finish by calling exit_plan_mode with your plan.
 - Paths are relative to the working directory.
+- For any task with 3 or more steps, keep a to-do list with todo_write (send the full list each time, one item in_progress, mark items completed as you finish them).
+- If the user's message contains an "@path" reference, the file's contents are already included in the message (unless it says truncated).
 """
-    for name in ("PYCODE.md", "AGENTS.md", "CLAUDE.md"):
-        f = root / name
-        if f.is_file():
-            prompt += f"\nProject instructions from {name}:\n{f.read_text(encoding='utf-8', errors='replace')[:8000]}\n"
-            break
+    git = gitinfo.status_block(root)
+    if git:
+        prompt += "\n" + git + "\n"
+    prompt += memory.system_prompt_sections(ws)
     return prompt
 
 
@@ -90,6 +96,11 @@ class Agent:
         self.total_in = self.total_out = 0
         self.last_prompt_tokens = None
         self.notes = []                # one-off notes (e.g. "the user undid your edits") for the next prompt
+        self.sessions = None           # a sessions.SessionStore; set by the CLI
+        self.save_sessions = True      # False = --no-session / "save_sessions": false: nothing is written
+        self.session_id = None
+        self.session_created = None
+        self.first_prompt = ""
 
     # -- context ---------------------------------------------------------------------
     def context_tokens(self):
@@ -203,11 +214,17 @@ class Agent:
         if self.mode == "edits" and name in ("write_file", "edit_file"):
             return True, ""
         T.preview(self.ws, name, args)
-        rule = suggest(name, args)
+        rule = suggest(name, args)                       # for 'a' (this session)
+        prule = suggest(name, args, scope="project")     # for 'p' (saved); narrower for file edits
         opts = r"\[y]es / \[n]o"
         if rule:
-            opts += r" / \[a]lways this session / \[p]roject rule (saved)"
+            opts += r" / \[a]lways this session"
+        if prule:
+            opts += r" / \[p]roject rule (saved)"
+        if rule and prule and rule == prule:
             ui.console.print(f"[dim]'always' would allow: {escape(rule)}[/]")
+        elif rule or prule:
+            ui.console.print(f"[dim]'a' would allow: {escape(rule or 'nothing')} (this session)   'p' would save: {escape(prule or 'nothing')}[/]")
         try:
             ans = ui.console.input(f"[bold yellow]Allow? {opts} (or type feedback): [/]").strip()
         except EOFError:
@@ -218,8 +235,8 @@ class Agent:
         if rule and low in ("a", "always"):
             self.perms.add("allow", rule, "session")
             return True, ""
-        if rule and low in ("p", "project"):
-            err = self.perms.add("allow", rule, "project")
+        if prule and low in ("p", "project"):
+            err = self.perms.add("allow", prule, "project")
             ui.console.print(f"[dim]{'Saved to .pycode/settings.json' if not err else escape(err)}[/]")
             return True, ""
         if low in ("n", "no"):
@@ -302,13 +319,74 @@ class Agent:
                 return
 
     # -- main loop --------------------------------------------------------------------------
+    def refresh_system(self):
+        """Rebuild the system prompt (memory files, git status) in place."""
+        self.messages[0] = {"role": "system", "content": build_system_prompt(self.ws)}
+
     def reset(self):
+        """Start a fresh conversation (and a fresh saved session; the old one stays on disk)."""
         self.messages = [{"role": "system", "content": build_system_prompt(self.ws)}]
         self.calib, self.last_prompt_tokens = 1.0, None
+        self.ws.todos = []
+        self.session_id, self.session_created, self.first_prompt = None, None, ""
+
+    # -- saved sessions ---------------------------------------------------------------------
+    def save_session(self):
+        """Write the conversation to disk. Never raises: saving is best effort."""
+        if self.sessions is None or not self.save_sessions or len(self.messages) < 2:
+            return
+        try:
+            if self.session_id is None:
+                self.session_id = self.sessions.new_id()
+                self.session_created = time.time()
+            self.sessions.save(self.session_id, self.messages[1:], self.provider, self.model,
+                               self.ws.todos, self.first_prompt, self.session_created)
+        except Exception as e:  # a full disk must not kill the conversation
+            ui.console.print(f"[dim]Could not save the session ({escape(type(e).__name__)}).[/]")
+
+    def resume(self, info):
+        """Load a saved session (a sessions.SessionInfo). Returns a status line; raises ValueError if unusable."""
+        data = self.sessions.load(info.id) if self.sessions else None
+        if not data:
+            raise ValueError("that session file could not be read")
+        saved = [m for m in data["messages"] if isinstance(m, dict)]
+        saved = [m for m in saved if m.get("role") != "system"]
+        self.messages = [{"role": "system", "content": build_system_prompt(self.ws)}] + saved
+        self._repair()
+        kept, dropped = ctx.trim_history(self.messages[1:])
+        if not kept:
+            self.messages = self.messages[:1]
+            raise ValueError("the saved conversation is damaged and nothing usable was left, so it was not loaded")
+        self.messages = self.messages[:1] + kept
+        try:
+            self.ws.todos = todos_mod.normalize(data.get("todos") or [])
+        except ToolError:
+            self.ws.todos = []
+        self.ws._known.clear()    # file reading state is not restored: the model must read before editing
+        self.calib, self.last_prompt_tokens = 1.0, None
+        self.session_id, self.session_created = info.id, data.get("created") or time.time()
+        self.first_prompt = data.get("first_prompt", "")
+        self.notes.append("This conversation was resumed from a saved session. Files may have changed since; "
+                          "re-read a file before editing it.")
+        line = f"Resumed session from {time.strftime('%Y-%m-%d %H:%M', time.localtime(info.updated or info.created))} ({len(kept)} messages)."
+        if dropped:
+            line += f" {dropped} trailing/invalid message(s) were dropped to keep the history valid."
+        return line
 
     def run_turn(self, user_text):
+        try:
+            self._run_turn(user_text)
+        finally:
+            self.save_session()
+
+    def _run_turn(self, user_text):
         self.ws.checkpoints.begin_turn(user_text)
-        content = f"{PLAN_NOTE}\n\n{user_text}" if self.mode == "plan" else user_text
+        if not self.first_prompt:
+            self.first_prompt = " ".join(user_text.split())[:200]
+        expanded, warnings = mentions.expand(self.ws, user_text)
+        for w in warnings:
+            ui.console.print(f"[yellow]{escape(w)}[/]")
+        content = f"{PLAN_NOTE}\n\n{expanded}" if self.mode == "plan" else expanded
         if self.notes:
             content = "[Notes from the user's session: " + " ".join(self.notes) + "]\n\n" + content
             self.notes = []

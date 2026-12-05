@@ -97,3 +97,53 @@ def truncate_fallback(messages, budget_tokens, keep_recent=6):
         del messages[1]
         while len(messages) > 1 and messages[1]["role"] == "tool":
             del messages[1]
+
+
+# -- history validity (used when resuming a saved session) --------------------------------
+def first_problem(msgs):
+    """Index of the first message (excluding the system prompt) that makes the history invalid, or None.
+
+    Rules: starts with a user message; no two user messages in a row; every assistant tool call is
+    answered by tool messages straight after it; no tool message without a matching call.
+    """
+    pending = set()     # tool call ids from the latest assistant message that still need a tool message
+    owner = None        # index of that assistant message
+    prev = None
+    for i, m in enumerate(msgs):
+        role = m.get("role") if isinstance(m, dict) else None
+        if role not in ("user", "assistant", "tool"):
+            return i
+        if i == 0 and role != "user":
+            return i
+        if pending and role != "tool":
+            return owner                      # the tool calls were never answered
+        if role == "user":
+            if prev == "user":
+                return i
+        elif role == "assistant":
+            calls = m.get("tool_calls") or []
+            ids = [c.get("id") if isinstance(c, dict) else None for c in calls]
+            if calls and not all(ids):
+                return i
+            pending, owner = set(ids), i
+        else:
+            if m.get("tool_call_id") not in pending:
+                return i
+            pending.discard(m.get("tool_call_id"))
+        prev = role
+    return owner if pending else None
+
+
+def trim_history(msgs):
+    """Return (valid_messages, dropped_count): the longest valid prefix that doesn't end on a dangling user message."""
+    original = len(msgs)
+    msgs = list(msgs)
+    while msgs:
+        bad = first_problem(msgs)
+        if bad is not None:
+            msgs = msgs[:bad]
+        elif msgs[-1].get("role") == "user":
+            msgs.pop()
+        else:
+            break
+    return msgs, original - len(msgs)

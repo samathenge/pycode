@@ -6,13 +6,14 @@ import platform
 import re
 from pathlib import Path
 
-from . import ui
+from . import gitinfo, textio, ui
+from . import todos as todolist
 from .errors import ToolError
 from .ui import escape
 
 MAX_TOOL_OUTPUT = 20_000
 BIN_NAME = "Recycle Bin" if platform.system() == "Windows" else "Trash"
-SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".idea", "dist", "build", ".pytest_cache", ".mypy_cache"}
+SKIP_DIRS = gitinfo.SKIP_DIRS      # one set for both the git and the plain-walk paths
 
 
 def clip(text, limit=MAX_TOOL_OUTPUT):
@@ -22,30 +23,13 @@ def clip(text, limit=MAX_TOOL_OUTPUT):
     return text[:half] + f"\n... [{len(text) - limit} chars truncated] ...\n" + text[-half:]
 
 
-# -- file helpers (preserve the file's own line endings) -------------------------------
-def read_text_file(p):
-    """Return (text with \\n newlines, eol) for a UTF-8 file."""
-    try:
-        with open(p, "r", encoding="utf-8", newline="") as f:
-            raw = f.read()
-    except UnicodeDecodeError:
-        raise ToolError("File is not valid UTF-8 text (binary?)")
-    eol = "\r\n" if "\r\n" in raw else "\n"
-    return raw.replace("\r\n", "\n"), eol
-
-
-def write_text_file(p, text, eol="\n"):
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", encoding="utf-8", newline="") as f:
-        f.write(text.replace("\n", eol) if eol != "\n" else text)
-
-
 # -- reading / searching -----------------------------------------------------------------
 def t_read_file(ws, path, offset=1, limit=2000):
     p = ws.safe_path(path)
     if not p.is_file():
         raise ToolError(f"Not a file: {path}")
-    text, _ = read_text_file(p)
+    tf = textio.read(p)
+    text = tf.text
     ws.mark_known(p)
     lines = text.splitlines()
     offset = max(1, int(offset))
@@ -53,7 +37,9 @@ def t_read_file(ws, path, offset=1, limit=2000):
     out = "\n".join(f"{i:>6}\t{l}" for i, l in enumerate(chunk, start=offset))
     if offset - 1 + len(chunk) < len(lines):
         out += f"\n[... {len(lines) - (offset - 1 + len(chunk))} more lines; use offset/limit]"
-    return out or "[empty file]"
+    out = out or "[empty file]"
+    note = textio.describe(tf.enc)
+    return f"{note}\n{out}" if note else out
 
 
 def t_list_dir(ws, path="."):
@@ -61,6 +47,9 @@ def t_list_dir(ws, path="."):
     if not p.is_dir():
         raise ToolError(f"Not a directory: {path}")
     items = sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
+    if items:
+        ignored = gitinfo.ignored_paths(ws.root, items)
+        items = [i for i in items if i not in ignored]
     return "\n".join(f"{i.name}/" if i.is_dir() else i.name for i in items[:500]) or "[empty]"
 
 
@@ -71,12 +60,21 @@ def _walk(base):
             yield Path(dirpath) / f
 
 
+def iter_files(ws, base):
+    """Files under base. In a git repository: tracked and untracked-but-not-ignored files (so .gitignore is
+    respected); otherwise a plain walk that skips SKIP_DIRS."""
+    found = gitinfo.list_files(ws.root, base)
+    if found is not None:
+        return found
+    return _walk(base)
+
+
 def t_glob(ws, pattern):
     pats = {pattern}
     if pattern.startswith("**/"):
         pats.add(pattern[3:])
     matches = []
-    for f in _walk(ws.root):
+    for f in iter_files(ws, ws.root):
         rel = f.relative_to(ws.root).as_posix()
         if any(fnmatch.fnmatch(rel, x) or fnmatch.fnmatch(f.name, x) for x in pats):
             matches.append(rel)
@@ -89,46 +87,49 @@ def t_grep(ws, pattern, path=".", glob=None):
     except re.error as e:
         raise ToolError(f"Bad regex: {e}")
     base = ws.safe_path(path)
-    files = [base] if base.is_file() else _walk(base)
+    files = [base] if base.is_file() else iter_files(ws, base)
     out = []
     for f in files:
         if glob and not fnmatch.fnmatch(f.name, glob):
             continue
         try:
-            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            for n, line in enumerate(textio.decode_bytes(f.read_bytes())[0].splitlines(), 1):
                 if rx.search(line):
                     out.append(f"{ws.rel(f)}:{n}: {line.strip()[:200]}")
                     if len(out) >= 300:
                         return "\n".join(out) + "\n[truncated at 300 matches]"
-        except (UnicodeDecodeError, OSError):
+        except (ToolError, OSError):      # real binaries and unreadable files are skipped; UTF-16/BOM/cp1252 text is searched
             continue
     return "\n".join(out) or "No matches"
 
 
 # -- writing ----------------------------------------------------------------------------
 def compute_write(ws, path, content):
-    """Validate a write and return (path, old_text, new_text, eol)."""
+    """Validate a write and return (path, old_text, new_text, layout); layout is (eol, encoding) of the existing file."""
     p = ws.safe_path(path)
     if p.is_dir():
         raise ToolError(f"{path} is a directory")
     if p.exists():
         ws.require_fresh(p, "overwrite")
-        old, eol = read_text_file(p)
+        old, eol, enc = textio.read(p)
     else:
-        old, eol = "", "\n"
-    return p, old, content.replace("\r\n", "\n"), eol
+        old, eol, enc = "", "\n", textio.UTF8
+    new = content.replace("\r\n", "\n")
+    textio.encode(new, enc, eol)       # fail now (before asking for approval) if the file's encoding can't hold the text
+    return p, old, new, (eol, enc)
 
 
 def compute_edit(ws, path, old_string, new_string, replace_all=False):
     p = ws.safe_path(path)
     if not p.is_file():
         if old_string == "":
-            return p, "", new_string, "\n"
+            textio.encode(new_string)
+            return p, "", new_string, ("\n", textio.UTF8)
         raise ToolError(f"File not found: {path}")
     if old_string == "":
         raise ToolError("old_string is empty; use write_file to replace a whole file")
     ws.require_fresh(p, "edit")
-    old, eol = read_text_file(p)
+    old, eol, enc = textio.read(p)
     old_string = old_string.replace("\r\n", "\n")
     new_string = new_string.replace("\r\n", "\n")
     if old_string == new_string:
@@ -139,24 +140,28 @@ def compute_edit(ws, path, old_string, new_string, replace_all=False):
     if count > 1 and not replace_all:
         raise ToolError(f"old_string matches {count} places. Add more context to make it unique, or set replace_all.")
     new = old.replace(old_string, new_string) if replace_all else old.replace(old_string, new_string, 1)
-    return p, old, new, eol
+    textio.encode(new, enc, eol)       # same early check as write_file
+    return p, old, new, (eol, enc)
 
 
-def _commit(ws, p, new, eol):
+def _commit(ws, p, new, layout):
+    eol, enc = layout
+    data = textio.encode(new, enc, eol)     # may raise ToolError: nothing has been touched yet
     ws.checkpoints.record(p)
-    write_text_file(p, new, eol)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
     ws.mark_known(p)
 
 
 def t_write_file(ws, path, content):
-    p, old, new, eol = compute_write(ws, path, content)
-    _commit(ws, p, new, eol)
+    p, old, new, layout = compute_write(ws, path, content)
+    _commit(ws, p, new, layout)
     return f"Wrote {len(new.splitlines())} lines to {path}"
 
 
 def t_edit_file(ws, path, old_string, new_string, replace_all=False):
-    p, old, new, eol = compute_edit(ws, path, old_string, new_string, replace_all)
-    _commit(ws, p, new, eol)
+    p, old, new, layout = compute_edit(ws, path, old_string, new_string, replace_all)
+    _commit(ws, p, new, layout)
     return f"Edited {path}"
 
 
@@ -216,6 +221,10 @@ def t_bash_kill(ws, job_id):
     return f"Job {job_id}: {ws.shell.kill(job_id)}"
 
 
+def t_todo_write(ws, todos):
+    return todolist.t_todo_write(ws, todos)
+
+
 def t_exit_plan_mode(ws, plan):
     return "Plan submitted."   # the agent intercepts this call
 
@@ -263,10 +272,18 @@ TOOLS = {
     "bash_kill": (t_bash_kill, _fn("bash_kill", "Stop a background job.", {"job_id": S}, ["job_id"])),
     "delete_file": (t_delete_file, _fn("delete_file", f"Delete a file or folder by moving it to the {BIN_NAME} so it can be restored. Always use this instead of rm/del/Remove-Item.",
                     {"path": S}, ["path"])),
+    "todo_write": (t_todo_write, _fn("todo_write",
+                   "Create or update your to-do list for the current task. Send the FULL list every time: a list of "
+                   "{content, status} with status pending, in_progress or completed. Use it for tasks with 3 or more steps; "
+                   "keep one item in_progress; mark an item completed only when it is really done.",
+                   {"todos": {"type": "array", "description": "the complete list",
+                              "items": {"type": "object",
+                                        "properties": {"content": S, "status": {"type": "string", "enum": list(todolist.STATUSES)}},
+                                        "required": ["content", "status"]}}}, ["todos"])),
     "exit_plan_mode": (t_exit_plan_mode, _fn("exit_plan_mode", "Plan mode only: present your finished plan to the user for approval. Call this when you have finished researching.",
                        {"plan": {"type": "string", "description": "the plan, in markdown"}}, ["plan"])),
 }
-READONLY = {"read_file", "list_dir", "glob", "grep", "bash_output"}
+READONLY = {"read_file", "list_dir", "glob", "grep", "bash_output", "todo_write"}   # todo_write only changes in-memory state
 PLAN_TOOLS = READONLY | {"exit_plan_mode"}
 NEEDS_APPROVAL = {"write_file", "edit_file", "bash", "delete_file"}
 

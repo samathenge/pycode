@@ -72,22 +72,113 @@ def _match(pattern, text):
     return fnmatch.fnmatchcase(text, pattern) or fnmatch.fnmatchcase(text.replace("\\", "/"), pattern)
 
 
-def suggest(name, args):
-    """The rule we offer for 'always allow this', or None if we don't offer one."""
+# Programs that run whatever code or command they are given. A rule like bash(python*) would let the model run
+# `python -c "..."` without asking, so for these we only ever suggest a rule pinned to one script or module.
+_PY = re.compile(r"python[0-9.]*|pythonw[0-9.]*|pypy[0-9.]*|py")
+_POWERSHELL = {"powershell", "pwsh"}
+_INTERPRETERS = {"node", "nodejs", "deno", "bun", "ruby", "perl", "php", "java", "lua", "rscript", "julia", "bash", "sh", "zsh", "dash",
+                 "ksh", "csh", "tcsh", "fish", "cmd", "powershell", "pwsh", "awk", "gawk", "osascript", "wscript", "cscript", "tclsh"}
+# Launchers that run another command: no "always" suggestion at all.
+_WRAPPERS = {"env", "sudo", "doas", "su", "runas", "nohup", "setsid", "xargs", "timeout", "nice", "time", "exec", "eval", "command",
+             "builtin", "wsl", "busybox", "start", "call", "stdbuf", "watch"}
+_GLOB = re.compile(r"[*?\[]")
+
+
+def _prog(tok):
+    """'C:\\Python\\Python312\\PYTHON.EXE' -> 'python'; './venv/bin/python3' -> 'python3'."""
+    name = re.split(r"[\\/]", tok.strip("\"'"))[-1].lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def _is_python(prog):
+    return bool(_PY.fullmatch(prog))
+
+
+def is_interpreter(prog):
+    return prog in _INTERPRETERS or _is_python(prog)
+
+
+def _suggest_interpreter(first, prog, rest):
+    """A rule pinned to one script/module for an interpreter command, or None if the command is inline code or unclear."""
+    if not rest:
+        return f"bash({first})"                       # exact match only: the bare interpreter
+    a = rest[0]
+    if prog == "cmd":
+        return None                                    # cmd /c ... runs an arbitrary command line
+    if _is_python(prog) and a == "-m" and len(rest) >= 2 and not rest[1].startswith(("-", "\"", "'")) and not _GLOB.search(rest[1]):
+        return f"bash({first} -m {rest[1]}*)"
+    if prog in _POWERSHELL and a.lower() in ("-file", "-f") and len(rest) >= 2:
+        a, rest = rest[1], rest[1:]                    # powershell -File script.ps1
+        if a.startswith(("-", "\"", "'")) or _GLOB.search(a):
+            return None
+        return f"bash({first} -File {a}*)"
+    if a.startswith(("-", "\"", "'", "$", "(", "@", "{", "%")) or _GLOB.search(a):
+        return None                                    # -c, -e, -Command, -EncodedCommand, inline code, quoted/odd paths
+    return f"bash({first} {a}*)"
+
+
+def _suggest_path_rule(name, args):
+    """Project-scoped rule for write_file/edit_file: the file's folder (src/*), or the exact path for a top-level file."""
+    path = str(args.get("path", "")).replace("\\", "/").strip()
+    while path.startswith("./"):
+        path = path[2:]
+    if not path or _GLOB.search(path):
+        return None
+    parent = path.rsplit("/", 1)[0] if "/" in path else ""
+    return f"{name}({parent}/*)" if parent else f"{name}({path})"
+
+
+def suggest(name, args, scope="session"):
+    """The rule we offer for 'always allow this', or None if we don't offer one.
+
+    scope 'session' (the 'a' choice) may be tool-wide for file edits; scope 'project' (the 'p' choice, saved to
+    .pycode/settings.json) is narrowed to the file's folder.
+    """
     if name == "delete_file":
         return None
     if name != "bash":
+        if scope != "session" and name in ("write_file", "edit_file"):
+            return _suggest_path_rule(name, args)
         return name
     cmd = _target(name, args)
     if not cmd or not is_simple(cmd) or len(split_command(cmd)) != 1:
         return None
     toks = cmd.split()
     first = toks[0]
-    if first in ("python", "python3", "py") and len(toks) >= 3 and toks[1] == "-m":
-        return f"bash({' '.join(toks[:3])}*)"
+    prog = _prog(first)
+    if prog in _WRAPPERS:
+        return None
+    if is_interpreter(prog):
+        return _suggest_interpreter(first, prog, toks[1:])
     if first in _SUBCOMMAND_TOOLS and len(toks) >= 2 and not toks[1].startswith("-"):
         return f"bash({first} {toks[1]}*)"
     return f"bash({first}*)" if len(toks) > 1 else f"bash({first})"
+
+
+def rule_warning(rule):
+    """A one-line warning if an allow rule would let an interpreter run arbitrary code, else None."""
+    p = parse_rule(rule)
+    if not p or p[0] != "bash" or not p[1]:
+        return None
+    toks = p[1].split()
+    first = toks[0].rstrip("*?")
+    prog = _prog(first) if first else ""
+    if prog in _WRAPPERS:
+        return f"Warning: this rule lets '{prog}' run whatever command follows it, without asking."
+    if not is_interpreter(prog):
+        return None
+    second = toks[1] if len(toks) > 1 else ""
+    pinned = False
+    if second and not second.startswith("-") and second.strip("*?"):
+        pinned = prog != "cmd"
+    elif _is_python(prog) and second == "-m" and len(toks) > 2 and toks[2].strip("*?"):
+        pinned = True
+    elif prog in _POWERSHELL and second.lower() in ("-file", "-f") and len(toks) > 2 and toks[2].strip("*?"):
+        pinned = True
+    if pinned:
+        return None
+    return (f"Warning: this rule lets any {prog} code run without asking, including inline code (for example with -c, -e or -Command). "
+            f"A narrower rule is bash({prog} <script>*).")
 
 
 class PermissionManager:

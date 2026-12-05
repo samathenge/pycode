@@ -91,7 +91,7 @@ def test_plan_mode_flow(agent, server, ws, monkeypatch):
     ]
     agent.run_turn("plan something")
     names = {t["function"]["name"] for t in server.requests[0]["tools"]}
-    assert names == {"read_file", "list_dir", "glob", "grep", "bash_output", "exit_plan_mode"}
+    assert names == {"read_file", "list_dir", "glob", "grep", "bash_output", "todo_write", "exit_plan_mode"}
     assert "not available in plan mode" in server.requests[1]["messages"][-1]["content"]
     assert not (ws.root / "x.txt").exists()
     assert agent.mode == "edits"

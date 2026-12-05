@@ -3,13 +3,15 @@ import json
 import os
 from pathlib import Path
 
+from . import textio
+
 CONFIG_DIR = Path.home() / ".pycode"
 CONFIG_PATH = CONFIG_DIR / "config.json"
 
 
 def load_json(path):
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(textio.read_loose(path))      # tolerates a BOM / UTF-16 from Notepad or PowerShell
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
