@@ -18,6 +18,7 @@ from rich.markup import escape
 
 from . import agents as agents_mod
 from . import memory, settings, ui
+from . import skills as skills_mod
 from . import tools as T
 from .agent import Agent
 
@@ -51,6 +52,7 @@ class SubAgent(Agent):
         self.total_in = self.total_out = 0
         self.last_prompt_tokens = None
         self.notes, self.sessions, self.save_sessions = [], None, False
+        self.skill_used, self.skill_mode_restore = {}, None
         self.session_id = self.session_created = None
         self.first_prompt = ""
         self.run_id = parent.run_id
@@ -83,7 +85,8 @@ class SubAgent(Agent):
 
     def _system_prompt(self):
         footer = FOOTER.format(root=self.ws.root, tools=", ".join(sorted(self.allowed_tools())) or "none", steps=self.defn.max_steps)
-        return (self.defn.prompt or agents_mod.GENERAL_PROMPT) + footer + memory.system_prompt_sections(self.ws)
+        extra = skills_mod.prompt_section(self.ws.root) if "skill" in self.allowed_tools() else ""
+        return (self.defn.prompt or agents_mod.GENERAL_PROMPT) + footer + extra + memory.system_prompt_sections(self.ws)
 
     def _announce(self, name, summary):
         ui.console.print(f"  {self.actor}: {name} {summary}", style="dim", markup=False, highlight=False)

@@ -24,6 +24,9 @@ pycode = "pycode.cli:main"
 [tool.setuptools]
 packages = ["pycode"]
 
+[tool.setuptools.package-data]
+pycode = ["bundled_skills/*/SKILL.md"]
+
 [tool.setuptools.dynamic]
 version = { attr = "pycode.__version__" }
 

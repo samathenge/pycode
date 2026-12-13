@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pycode
-Version: 0.4.0b3
+Version: 0.4.0b4
 Summary: A Claude Code-style terminal coding agent for any OpenAI-compatible API or local model
 License: MIT
 Requires-Python: >=3.9
@@ -116,7 +116,7 @@ Priority: command-line flags > environment variables > config file > defaults. P
 
 ## Tools the model gets
 
-`read_file`, `write_file`, `edit_file` (exact string replace), `list_dir`, `glob`, `grep`, `bash` (with `background` mode), `bash_output`, `bash_kill`, `delete_file`, `todo_write` (the model's to-do list), `task` (run a subagent), `web_fetch` and `web_search` (ask first; see "Web tools"), and `exit_plan_mode` (plan mode only).
+`read_file`, `write_file`, `edit_file` (exact string replace), `list_dir`, `glob`, `grep`, `bash` (with `background` mode), `bash_output`, `bash_kill`, `delete_file`, `todo_write` (the model's to-do list), `task` (run a subagent), `skill` (load a skill; see "Skills"), `web_fetch` and `web_search` (ask first; see "Web tools"), and `exit_plan_mode` (plan mode only).
 
 **Read before edit.** The model must `read_file` an existing file before it can edit or overwrite it, and if the file changed on disk since it was read (you edited it, a tool rewrote it), the edit is refused until it reads again. Line endings (CRLF/LF) are preserved.
 
@@ -183,7 +183,7 @@ File tools are restricted to the project directory (override with `--allow-outsi
 
 ## Slash commands
 
-`/help`, `/mode`, `/plan`, `/undo`, `/checkpoints`, `/permissions`, `/allow`, `/deny`, `/context`, `/window`, `/compact [focus]`, `/jobs`, `/kill`, `/models`, `/model`, `/provider`, `/custom`, `/save`, `/test`, `/debug`, `/todos`, `/init`, `/memory`, `/resume`, `/sessions`, `/commands`, `/agents`, `/search`, `/hooks`, `/trust`, `/ask`, `/clear`, `/exit`. Ctrl-C interrupts the current turn.
+`/help`, `/mode`, `/plan`, `/undo`, `/checkpoints`, `/permissions`, `/allow`, `/deny`, `/context`, `/window`, `/compact [focus]`, `/jobs`, `/kill`, `/models`, `/model`, `/provider`, `/custom`, `/save`, `/test`, `/debug`, `/todos`, `/init`, `/memory`, `/resume`, `/sessions`, `/commands`, `/skills`, `/agents`, `/search`, `/hooks`, `/trust`, `/ask`, `/clear`, `/exit`. Ctrl-C interrupts the current turn.
 
 Command-line flags for sessions: `--continue` (resume the newest saved conversation for this folder) `--resume [id]` (pick one, or give its id; needs a terminal), and `--no-session` (don't save this conversation).
 
@@ -364,6 +364,50 @@ You review code changes. Look for bugs first, then missing tests...
 `tools` is a comma list or YAML list (Claude Code's names such as `Read`, `Grep`, `Bash` work; `*` means every tool the mode allows; unknown names and the never-allowed ones are ignored with one warning). **With no `tools` line an agent is read-only.** `model` is optional and must be a model your provider serves (`inherit`, `sonnet`, `opus`, `haiku` mean "use the main model"); `max-steps` defaults to 15 and is capped at 40. Names are validated like command names (no control, zero-width, bidirectional or private-use characters, `<`, `>`, whitespace); names that differ only by case warn once; the built-in names always win.
 
 **Confirmation for project agent files.** A *project-level* agent file (`.pycode/agents`, `.claude/agents`) whose `tools` includes anything beyond the read-only ones (for example `bash` or `write_file`, or `*`) asks before its first use: it shows the agent, its source file and its tools, and you answer `y` (once), `a` (always, for this exact file content; the hash is kept per project and file path, so an edit or a copy asks again) or anything else (don't run). With `-p` or no terminal pycode can't ask, so it doesn't run. A read-only agent, and any user-level agent file, needs no confirmation. The main agent's system prompt lists your agents' names and descriptions so it knows they exist.
+
+## Skills
+
+A skill is a folder with a `SKILL.md` (instructions for the model) and, optionally, supporting files such as scripts and templates. **Installing skills from GitHub is not available yet**; for now you create or copy the folders yourself.
+
+**Where they live** (a higher one replaces a lower one with the same name, ignoring letter case; a collision warns once):
+
+| Source | Folder |
+|---|---|
+| project | `<project>/.pycode/skills/<name>/SKILL.md` |
+| project, read only | `<project>/.claude/skills/<name>/SKILL.md` |
+| user | `~/.pycode/skills/<name>/SKILL.md` |
+| user, read only | `~/.claude/skills/<name>/SKILL.md` |
+| bundled | inside the pycode package: `docx`, `xlsx`, `pptx` |
+
+Precedence is project, then user, then bundled; within a scope `.pycode` beats `.claude`. Subfolders of a skill folder are supporting files, not more skills. At most 200 skills; `SKILL.md` at most 100 KB; at most 100 supporting files are listed. Names follow the custom-command rules, and `anthropic-skills`, `synced` and Windows device names (`CON`, `NUL`, `COM1`, ...) are refused. Edits are picked up on the next use: `/skills`, every `skill` call and the start of every prompt re-read the folders (no file watcher).
+
+**Frontmatter** (all optional, unknown keys are ignored): `name` (default: the folder name), `description`, `when_to_use`, `disable-model-invocation: true` (only you can run it, with `/name`; the model isn't told about it), `user-invocable: false` (only the model can load it), `allowed-tools` (same syntax and meaning as in custom commands), `mode` (pycode extension: `plan|ask|edits|auto`), `argument-hint`, `arguments` (names such as `[topic, depth]`, filled by position into `$topic`, `$depth`).
+
+**Progressive loading.** The system prompt lists only `name: description` (plus `when_to_use`) for each skill the model may use (each line at most about 1,500 characters; at most 60 skills or about 8,000 characters, dropping the least recently used with a one-line note). When a task fits, the model calls the `skill` tool; the result is the body, the skill's folder (absolute path) and its supporting files, which the model can read with `read_file` (read only, only inside a skill folder it has loaded) or run with `bash` (which still asks you). `${PYCODE_SKILL_DIR}` and `${CLAUDE_SKILL_DIR}` in the body become the folder; `$ARGUMENTS`, `$0`, `$1` and named `$arg` placeholders are filled from the arguments. `/name args` loads the same text as your own prompt. If a built-in command or a custom command has the same name, that wins (a warning is shown once). `skill` only returns text, so it counts as read-only and works in plan mode; a skill's `allowed-tools` and `mode` apply to the turn in which it is loaded and never in plan mode (only read-only tools work there). A deny rule always wins. A **subagent** can call `skill` only if its `tools` list names it (or is `*`); the read-only default does not include it, and a skill's `allowed-tools`/`mode` are not applied inside a subagent. After `/compact` or automatic compaction, skills loaded earlier in the session are re-attached (most recent first, at most 8,000 characters each and 24,000 in total, with a note about anything dropped).
+
+**Trust.** A skill body is only instructions: it can never change permissions, trust, hooks or settings. A *project* skill (any project folder, including `.claude/skills`) asks before its **first load** if its frontmatter has `allowed-tools` or a `mode` other than `plan`, or if its folder has files besides `SKILL.md` that the body points at (by name, or through `${PYCODE_SKILL_DIR}`). The prompt shows the skill, its folder, exactly what it grants and every file with its size; `y` loads it once, `a` remembers it for this exact content, anything else (or end of input, or `-p`) means not loaded, and the model is told "this skill was not approved by the user". The remembered hash covers `SKILL.md` plus every supporting file (names, sizes, contents), per project and folder, so any edit asks again. The prompt also appears in `/auto` quiet mode. A project skill with no grants and only `SKILL.md`, and every user-level or bundled skill, needs no prompt.
+
+**`/skills`** lists every skill with its source (bundled, user, project, `.claude`), state (available, model-only, user-only, disabled by trust, shadowed by another) and the first 80 characters of its description; `/skills <name>` shows the full description, folder and files.
+
+**Bundled skills.** `docx`, `xlsx` and `pptx` are short guides for making Word, Excel and PowerPoint files: check that the library is installed (otherwise `python -m pip install "pycode[office]"`), write a small Python script with `write_file`, run it with `bash` (you approve it), read the result back with `read_file`, and never overwrite your original. PDF, notebook and Office files are read-only to `edit_file`.
+
+Example, `.pycode/skills/changelog/SKILL.md`:
+
+```markdown
+---
+description: Write a changelog entry for the current branch
+when_to_use: When the user asks for release notes or a changelog entry
+argument-hint: [version]
+arguments: [version]
+allowed-tools: bash(git log*), bash(git diff*)
+---
+Write a changelog entry for version $version.
+1. Run `git log --oneline` for the commits since the last tag.
+2. Group them under Added, Changed and Fixed, one short line each.
+3. Add the entry at the top of CHANGELOG.md.
+```
+
+Because it has `allowed-tools` and lives in the project, it asks once before its first load.
 
 ## Web tools
 

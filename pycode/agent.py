@@ -10,7 +10,7 @@ import openai
 
 from . import context as ctx
 from . import agents as agents_mod
-from . import gitinfo, images, memory, mentions
+from . import gitinfo, images, memory, mentions, skills
 from . import todos as todos_mod
 from . import tools as T
 from . import ui
@@ -43,7 +43,7 @@ def steps_summary(steps):
     return "Done: " + (", ".join(parts) if parts else "no tools used") + "."
 
 
-def build_system_prompt(ws):
+def build_system_prompt(ws, used=()):
     root = ws.root
     ps_hint = ("\n- On Windows PowerShell 5.1, `>`, `>>` and `Out-File` write UTF-16 files. Create or change text files with write_file/edit_file "
                "(or `Set-Content -Encoding utf8`), not with redirection. This is not bash: there are no heredocs (`<<`), and no `head`, `grep` "
@@ -84,6 +84,7 @@ Guidelines:
     if custom:
         prompt += "\nUser-defined agents you can pass to the task tool (agent=...):\n" + "\n".join(
             f"- {d.name}: {d.description[:160] or '(no description)'}" for d in custom[:20]) + "\n"
+    prompt += skills.prompt_section(root, used)
     prompt += memory.system_prompt_sections(ws)
     return prompt
 
@@ -125,7 +126,10 @@ class Agent:
         self.debug = debug
         self.block_shell_delete = block_shell_delete
         self.client = make_client(api_key, base_url, debug)
+        self.skill_used = {}           # skills loaded this session, oldest first: {casefolded name: {name, text}}
+        self.skill_mode_restore = None  # (mode a loaded skill set, mode before it) until the turn ends
         self.messages = [{"role": "system", "content": build_system_prompt(ws)}]
+        self._skills_sig = skills.prompt_section(ws.root)
         self.use_usage = True          # ask the server for token usage while streaming
         self.calib = 1.0               # real tokens / estimated tokens, learned from API usage
         self.total_in = self.total_out = 0
@@ -170,7 +174,18 @@ class Agent:
                 ctx.truncate_fallback(self.messages, int(self.window * 0.6) / max(self.calib, 0.1))
         else:
             ctx.truncate_fallback(self.messages, int(self.window * 0.6) / max(self.calib, 0.1))
+        self._reattach_skills()
         return f"Context {how}: about {before:,} -> {self.context_tokens():,} tokens."
+
+    def _reattach_skills(self):
+        """After compaction, put the bodies of skills loaded earlier back (within a size budget) so they are not silently lost."""
+        block = skills.reattach_block(self)
+        if not block or len(self.messages) < 2:
+            return
+        if self.messages[1]["role"] == "user":
+            self.messages[1] = dict(self.messages[1], content=ctx.prepend_text(self.messages[1].get("content"), block + "\n"))
+        else:
+            self.messages.insert(1, {"role": "user", "content": block})
 
     def compact_if_needed(self):
         if self.context_tokens() > self.window * 0.8:
@@ -339,7 +354,10 @@ class Agent:
                 "grep": "Searching the project", "bash": "Running a command", "bash_output": "Checking a background job",
                 "bash_kill": "Stopping a background job", "write_file": f"Writing {p('path')}", "edit_file": f"Editing {p('path')}",
                 "delete_file": f"Moving {p('path')} to the {T.BIN_NAME}", "web_fetch": "Fetching a web page", "web_search": "Searching the web",
-                "task": "Working on a sub-task", "todo_write": "Updating the to-do list"}.get(name, f"Using {name}")
+                "task": "Working on a sub-task", "skill": "Loading a skill", "todo_write": "Updating the to-do list"}.get(name, f"Using {name}")
+
+    def _run_skill(self, args):
+        return skills.load_for_model(self, args)
 
     def _run_task(self, args):
         from . import subagent
@@ -386,11 +404,12 @@ class Agent:
         if not ok:
             return reason
         try:
-            if ui.quiet and name != "task":
+            if ui.quiet and name not in ("task", "skill"):       # these can print or ask: no spinner over them
                 with ui.console.status(f"[dim]{escape(self._activity(name, args))}...[/]"):
                     result = T.TOOLS[name][0](self.ws, **args)
             else:
-                result = self._run_task(args) if name == "task" else T.TOOLS[name][0](self.ws, **args)
+                result = (self._run_task(args) if name == "task" else self._run_skill(args) if name == "skill"
+                          else T.TOOLS[name][0](self.ws, **args))
         except ToolError as e:
             result = f"Error: {e}"
         except TypeError as e:
@@ -427,10 +446,12 @@ class Agent:
     # -- main loop --------------------------------------------------------------------------
     def refresh_system(self):
         """Rebuild the system prompt (memory files, git status) in place."""
-        self.messages[0] = {"role": "system", "content": build_system_prompt(self.ws)}
+        self.messages[0] = {"role": "system", "content": build_system_prompt(self.ws, skills.used_order(self))}
+        self._skills_sig = skills.prompt_section(self.ws.root, skills.used_order(self))
 
     def reset(self):
         """Start a fresh conversation (and a fresh saved session; the old one stays on disk)."""
+        self.skill_used = {}
         self.messages = [{"role": "system", "content": build_system_prompt(self.ws)}]
         self.calib, self.last_prompt_tokens = 1.0, None
         self.ws.todos = []
@@ -485,6 +506,7 @@ class Agent:
         try:
             self._run_turn(user_text)
         finally:
+            skills.end_turn(self)
             self.save_session()
             if ui.quiet and self.steps:
                 ui.console.print(f"[dim]{escape(steps_summary(self.steps))} /log shows exactly what ran.[/]")
@@ -492,6 +514,8 @@ class Agent:
             self.hooks.stop()
 
     def _run_turn(self, user_text):
+        if skills.prompt_section(self.ws.root, skills.used_order(self)) != getattr(self, "_skills_sig", None):
+            self.refresh_system()                 # a skill was added, edited or removed since the last prompt build
         hook_context = ""
         if self.hooks and self.hooks.has("UserPromptSubmit"):
             res = self.hooks.user_prompt(user_text)

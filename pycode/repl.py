@@ -8,7 +8,7 @@ except ImportError:
 
 from rich.panel import Panel
 
-from . import __version__, commands, config, hooks, memory, permissions, sessions, settings, trust, ui
+from . import __version__, commands, config, hooks, memory, permissions, sessions, settings, skills, trust, ui
 from . import agents as agents_mod
 from . import websearch
 from . import todos as todos_mod
@@ -47,6 +47,7 @@ HELP = """[bold]Commands[/]
   /resume                pick an earlier conversation from this folder to continue
   /sessions              list this folder's saved conversations; /sessions clear moves them to the Trash
   /commands              list your custom slash commands (markdown files in .pycode/commands)
+  /skills \\[name]       list skills (folders with a SKILL.md) and their state; /skills <name> shows one in full; /<name> \\[args] runs a skill
   /agents                list the subagents the task tool can use (built-in and your own) and their state
   /search                show the web_search setup; /search backend <name> [url]; /search key [backend] (hidden input)
   /hooks                 list configured hooks and whether each is active
@@ -81,7 +82,7 @@ def _scope_split(rest):
 BUILTIN_COMMANDS = frozenset({
     "exit", "quit", "help", "clear", "mode", "plan", "model", "models", "test", "debug", "save", "custom", "provider", "compact",
     "context", "window", "vision", "undo", "checkpoints", "permissions", "allow", "deny", "ask", "todos", "memory", "init", "resume",
-    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log"})
+    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log", "skills"})
 
 
 def command_grants(agent, cmd):
@@ -149,6 +150,76 @@ def run_custom_command(agent, cmd, argtext):
         agent.perms.clear_turn_allow()
         if cmd.mode and agent.mode == cmd.mode:      # unchanged (a plan the user approved switches the mode: keep that)
             agent.mode = before
+
+
+def run_skill_command(agent, skill, argtext):
+    """/<skill> args: load the skill as a user prompt. Its mode and allowed-tools apply to this one turn (never from plan mode)."""
+    c = ui.console
+    ok, _reason = skills.authorize(agent, skill)
+    if not ok:
+        return
+    text = skills.loaded_text(skill, argtext)
+    if not skill.body.strip():
+        c.print(f"[red]/{escape(skill.name)} has no instructions to send ({escape(skill.label)}).[/]")
+        return
+    skills.register_folder(agent, skill)
+    skills.touch(agent, skill, text)
+    c.print(f"[dim]/{escape(skill.name)}  ({escape(skill.label)})[/]")
+    prompt = f"The user ran the skill /{skill.name}. Its instructions follow; carry them out.\n\n{text}"
+    before, applied = agent.mode, False
+    if agent.mode != "plan":
+        notes = []
+        if skill.allowed_rules:
+            notes.append("allows without asking this turn: " + ", ".join(skill.allowed_rules))
+        if skill.mode and skill.mode != agent.mode:
+            notes.append(f"runs in {skill.mode} mode for this turn")
+            agent.mode, applied = skill.mode, True
+        agent.perms.set_turn_allow(skill.allowed_rules)
+        if notes:
+            c.print("[yellow]This skill " + escape("; ".join(notes)) + escape(" (deny rules and the shell-delete guard still apply).") + "[/]")
+    else:
+        c.print("[dim]Plan mode is on: the skill's allowed-tools and mode are not applied.[/]")
+    try:
+        run_prompt(agent, prompt)
+    finally:
+        agent.perms.clear_turn_allow()
+        if applied and agent.mode == skill.mode:
+            agent.mode = before
+
+
+def skills_listing(agent, rest):
+    c = ui.console
+    root = agent.ws.root
+    found, shadowed, warnings = skills.discover_all(root, BUILTIN_COMMANDS, commands.discover(root, BUILTIN_COMMANDS)[0].keys())
+    if rest:
+        s = found.get(rest.lstrip("/").casefold())
+        if s is None:
+            c.print(f"No skill called '{escape(rest)}'. /skills lists them.")
+            return
+        files, truncated = skills.supporting_files(s)
+        c.print(f"{s.name}  [{skills.source_label(s)}; {skills.state_of(root, s)}]", markup=False, highlight=False)
+        c.print(f"Description: {s.description or '(none)'}" + (f"\nWhen to use: {s.when_to_use}" if s.when_to_use else ""), markup=False, highlight=False)
+        c.print(f"Folder: {s.folder}", markup=False, highlight=False)
+        extra = []
+        if s.allowed_rules:
+            extra.append("allowed-tools: " + ", ".join(s.allowed_rules))
+        if s.mode:
+            extra.append(f"mode: {s.mode}")
+        if s.arguments:
+            extra.append("arguments: " + ", ".join(s.arguments))
+        if extra:
+            c.print("; ".join(extra), markup=False, highlight=False)
+        c.print(skills.describe_files(files, truncated).replace("; read them with read_file or run scripts with bash", ""), markup=False, highlight=False)
+    else:
+        if not found:
+            c.print("No skills. Put a folder with a SKILL.md in .pycode/skills/<name>/ (this project) or ~/.pycode/skills/<name>/ (all projects).")
+        for s in sorted(found.values(), key=lambda x: x.name.casefold()):
+            d = s.description if len(s.description) <= 80 else s.description[:77] + "..."
+            c.print(f"{s.name}  [{skills.source_label(s)}; {skills.state_of(root, s)}]  {d}", markup=False, highlight=False)
+        for s in shadowed:
+            c.print(f"{s.name}  [{skills.source_label(s)}; shadowed by another skill with the same name]  {s.label}", markup=False, highlight=False)
+    for w in warnings:
+        c.print(w, style="dim", markup=False, highlight=False)
 
 
 def search_command(rest):
@@ -547,6 +618,8 @@ def handle_command(agent, line):
         trust_command(agent)
     elif cmd == "commands":
         commands_listing(agent)
+    elif cmd == "skills":
+        skills_listing(agent, rest)
     elif cmd == "agents":
         agents_listing(agent)
     elif cmd == "search":
@@ -569,7 +642,19 @@ def handle_command(agent, line):
         if custom:
             run_custom_command(agent, custom, rest)
         else:
-            c.print("Unknown or incomplete command. /help (custom commands: /commands)")
+            skill = None
+            if cmd.casefold() not in {b.casefold() for b in BUILTIN_COMMANDS}:
+                names = commands.discover(ws.root, BUILTIN_COMMANDS)[0].keys()
+                sfound, swarn = skills.discover(ws.root, BUILTIN_COMMANDS, names)
+                skill = sfound.get(cmd.casefold())
+                for w in swarn:
+                    c.print(w, style="dim", markup=False, highlight=False)
+            if skill and not skill.user_invocable:
+                c.print(f"/{escape(skill.name)} is a skill only the model can load (user-invocable: false).")
+            elif skill:
+                run_skill_command(agent, skill, rest)
+            else:
+                c.print("Unknown or incomplete command. /help (custom commands: /commands, skills: /skills)")
 
 
 def repl(agent, intro=None):

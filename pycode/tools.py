@@ -25,7 +25,7 @@ def clip(text, limit=MAX_TOOL_OUTPUT):
 
 # -- reading / searching -----------------------------------------------------------------
 def t_read_file(ws, path, offset=1, limit=2000, pages=None):
-    p = ws.safe_path(path)
+    p = ws.safe_read_path(path)
     if not p.is_file():
         raise ToolError(f"Not a file: {path}")
     if richfiles.is_rich(p):
@@ -248,6 +248,10 @@ def t_task(ws, **_kw):
     raise ToolError("task is run by the agent itself, not as a plain tool call")
 
 
+def t_skill(ws, **_kw):
+    raise ToolError("skill is run by the agent itself, not as a plain tool call")
+
+
 def t_exit_plan_mode(ws, plan):
     return "Plan submitted."   # the agent intercepts this call
 
@@ -328,10 +332,16 @@ TOOLS = {
               "prompt": {"type": "string", "description": "the complete instructions for the subagent"},
               "agent": {"type": "string", "description": "explore (default), general, or a user-defined agent"}},
              ["description", "prompt"])),
+    "skill": (t_skill, _fn("skill",
+              "Load a skill: written instructions (and a folder of supporting files or scripts) for a kind of task. The available skills are "
+              "listed in the system prompt. Call it with the skill's name before doing a task it covers; the result holds the instructions, "
+              "the folder path and its files (read them with read_file, run scripts with bash, which still asks the user). It only returns text.",
+              {"name": {"type": "string", "description": "the skill's name"},
+               "arguments": {"type": "string", "description": "optional arguments for the skill, if it takes any"}}, ["name"])),
     "exit_plan_mode": (t_exit_plan_mode, _fn("exit_plan_mode", "Plan mode only: present your finished plan to the user for approval. Call this when you have finished researching.",
                        {"plan": {"type": "string", "description": "the plan, in markdown"}}, ["plan"])),
 }
-READONLY = {"read_file", "list_dir", "glob", "grep", "bash_output", "todo_write"}   # todo_write only changes in-memory state
+READONLY = {"read_file", "list_dir", "glob", "grep", "bash_output", "todo_write", "skill"}   # todo_write only changes in-memory state
 PLAN_TOOLS = READONLY | {"exit_plan_mode", "task"}      # a subagent started in plan mode is itself read-only
 NEEDS_APPROVAL = {"write_file", "edit_file", "bash", "delete_file", "web_fetch", "web_search"}      # web tools are not in PLAN_TOOLS: no network in plan mode
 WEB_TOOLS = {"web_fetch", "web_search"}
@@ -339,6 +349,8 @@ WEB_TOOLS = {"web_fetch", "web_search"}
 
 def output_limit(name):
     """Web results are clipped by the tool itself (so the end marker of an untrusted block survives), not by the generic limit."""
+    if name == "skill":
+        return 130_000            # a skill body may be up to 100 KB; it must not be cut in the middle
     return web.MAX_CHARS + 2_000 if name in WEB_TOOLS else MAX_TOOL_OUTPUT
 
 

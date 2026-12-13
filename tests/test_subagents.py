@@ -42,7 +42,7 @@ def answers(monkeypatch, *replies):
     return seen
 
 
-ALL = {"read_file", "list_dir", "glob", "grep", "bash", "bash_output", "bash_kill", "write_file", "edit_file", "delete_file",
+ALL = {"read_file", "list_dir", "glob", "grep", "bash", "bash_output", "bash_kill", "write_file", "edit_file", "delete_file", "skill",
        "web_fetch", "web_search"}
 RO = {"read_file", "list_dir", "glob", "grep"}
 
@@ -78,7 +78,7 @@ def test_in_plan_mode_every_agent_is_read_only(agent, server):
     agent.mode = "plan"
     server.script = [task("work", "general"), {"text": "done"}, {"text": "ok"}]
     agent.run_turn("go")
-    assert names(server.requests[1]) == RO | {"bash_output"}
+    assert names(server.requests[1]) == RO | {"bash_output", "skill"}
     assert "task" in names(server.requests[0])               # the parent may start one in plan mode
 
 
@@ -156,7 +156,7 @@ def test_mode_is_a_live_read_only_view_of_the_parent(agent):
     with pytest.raises(AttributeError):
         sub.mode = "auto"
     agent.mode = "plan"
-    assert sub.mode == "plan" and sub.allowed_tools() == RO | {"bash_output"}
+    assert sub.mode == "plan" and sub.allowed_tools() == RO | {"bash_output", "skill"}
 
 
 def test_unknown_agent_and_bad_arguments_are_tool_errors(agent, server):

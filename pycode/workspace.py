@@ -17,6 +17,7 @@ class Workspace:
         self.checkpoints = Checkpoints(self.root, base=checkpoint_base)
         self.todos = []                     # the model's to-do list: [{content, status}]
         self.allow_local_web = False        # --allow-local-web: web_fetch may reach loopback/private addresses
+        self.skill_roots = set()            # folders of skills loaded this session: read_file may read inside them (never write)
         self._known = {}                    # path -> (mtime_ns, size) as of the last read/write by the agent
 
     # -- paths -----------------------------------------------------------------
@@ -26,6 +27,16 @@ class Workspace:
         if not self.allow_outside and full != self.root and self.root not in full.parents:
             raise ToolError(f"Path is outside the project directory: {p}")
         return full
+
+    def safe_read_path(self, p):
+        """safe_path, or (for reading only) a path inside the folder of a skill loaded in this session."""
+        try:
+            return self.safe_path(p)
+        except ToolError:
+            full = (Path(p) if os.path.isabs(p) else self.root / p).resolve()
+            if any(r == full or r in full.parents for r in self.skill_roots):
+                return full
+            raise
 
     def rel(self, p):
         try:

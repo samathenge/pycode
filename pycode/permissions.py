@@ -18,7 +18,7 @@ ALIASES = {"bash": "bash", "shell": "bash", "edit": "edit_file", "write": "write
            "read_file": "read_file", "delete_file": "delete_file", "grep": "grep", "glob": "glob",
            "list_dir": "list_dir", "ls": "list_dir", "bash_output": "bash_output", "bash_kill": "bash_kill",
            "todo_write": "todo_write", "webfetch": "web_fetch", "web_fetch": "web_fetch", "websearch": "web_search",
-           "web_search": "web_search"}
+           "web_search": "web_search", "skill": "skill"}
 
 _COMPLEX = re.compile(r"\$\(|`|<|>|\n|\r")
 _SUBCOMMAND_TOOLS = {"git", "npm", "npx", "pnpm", "yarn", "pip", "pip3", "docker", "cargo", "go", "kubectl", "make", "uv", "poetry", "gh", "dotnet",
@@ -72,6 +72,8 @@ def _target(name, args):
         return str(args.get("url", "")).strip()
     if name == "web_search":
         return str(args.get("query", "")).strip()
+    if name == "skill":
+        return str(args.get("name", "")).strip()
     return str(args.get("path", "") or args.get("pattern", "") or "").replace("\\", "/")
 
 
@@ -366,6 +368,7 @@ class PermissionManager:
         self.root = root
         self.session = {k: [] for k in _KINDS}
         self.turn_allow = []          # rules granted for one turn by a custom command's allowed-tools
+        self.skill_allow = []         # rules granted for the rest of one turn by a loaded skill's allowed-tools
         self.last_note = ""           # a message for the user after add()/remove() (e.g. "save it in .gitignore")
         self.reload()
 
@@ -502,6 +505,12 @@ class PermissionManager:
     def clear_turn_allow(self):
         self.turn_allow = []
 
+    def extend_skill_allow(self, rules):
+        self.skill_allow += [r for r in rules if parse_rule(r) and r not in self.skill_allow]
+
+    def clear_skill_allow(self):
+        self.skill_allow = []
+
     # -- decisions --------------------------------------------------------------------------
     def _all(self, kind):
         out = []
@@ -511,7 +520,7 @@ class PermissionManager:
                 if p:
                     out.append(p)
         if kind == "allow":
-            out += [p for p in (parse_rule(r) for r in self.turn_allow) if p]
+            out += [p for p in (parse_rule(r) for r in self.turn_allow + self.skill_allow) if p]
         return out
 
     def check(self, name, args):

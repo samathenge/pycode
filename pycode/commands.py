@@ -160,7 +160,7 @@ def split_args(text):
 _PLACEHOLDER = re.compile(r"\\(\$(?:ARGUMENTS(?:\[\d+\])?|\d+))|\$ARGUMENTS\[(\d+)\]|\$ARGUMENTS|\$(\d+)")
 
 
-def render(body, argtext):
+def render(body, argtext, append=True):
     """Substitute the placeholders in a command body."""
     args = split_args(argtext)
     used = False
@@ -177,6 +177,6 @@ def render(body, argtext):
         return args[i] if i < len(args) else ""
 
     out = _PLACEHOLDER.sub(repl, body)
-    if not used and argtext.strip():
+    if append and not used and argtext.strip():
         out = out.rstrip("\n") + "\n\nARGUMENTS: " + argtext.strip() + "\n"
     return out
