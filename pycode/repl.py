@@ -21,6 +21,8 @@ HELP = """[bold]Commands[/]
   /mode ask|edits|auto|plan   permission mode (ask = confirm edits+shell, edits = auto-accept edits,
                          auto = no prompts, plan = read-only: the model investigates and proposes a plan)
   /plan                  shortcut for /mode plan
+  /auto \\[off]           hands-off: no prompts and no command output on screen, just short progress lines; /auto off goes back to ask
+  /log \\[n]              list what the model ran (newest last); /log <number> shows one action in full
   /undo                  roll back the file changes of your last prompt (write_file/edit_file only)
   /checkpoints           list the prompts that changed files (newest last)
   /permissions           show allow/ask/deny rules and where each came from; /permissions rm <rule> removes one
@@ -79,7 +81,7 @@ def _scope_split(rest):
 BUILTIN_COMMANDS = frozenset({
     "exit", "quit", "help", "clear", "mode", "plan", "model", "models", "test", "debug", "save", "custom", "provider", "compact",
     "context", "window", "vision", "undo", "checkpoints", "permissions", "allow", "deny", "ask", "todos", "memory", "init", "resume",
-    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search"})
+    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log"})
 
 
 def command_grants(agent, cmd):
@@ -362,6 +364,35 @@ def handle_command(agent, line):
     elif cmd == "mode" and rest in ("ask", "edits", "auto", "plan"):
         agent.mode = rest
         c.print(f"Mode: {rest}" + ("  (read-only; the model will propose a plan)" if rest == "plan" else ""))
+    elif cmd == "auto":
+        if rest in ("off", "stop"):
+            agent.mode = "ask"
+            agent.set_quiet(False)
+            c.print("Auto off. Mode: ask (the model asks before editing files or running commands).")
+        elif rest in ("", "on"):
+            agent.mode = "auto"
+            agent.set_quiet(True)
+            c.print("Auto on: no prompts, and commands and their output are not shown. Deny rules, the delete guard and hooks still apply; "
+                    "/log shows everything that ran, /undo reverts file edits, /auto off turns it off.", markup=False, highlight=False)
+        else:
+            c.print("Usage: /auto  or  /auto off")
+    elif cmd == "log":
+        from . import actionlog
+        acts = actionlog.actions(agent.messages)
+        if not acts:
+            c.print("Nothing has run yet in this conversation.")
+        elif rest.isdigit():
+            n = int(rest)
+            if 1 <= n <= len(acts):
+                c.print(actionlog.detail(acts[n - 1]), markup=False, highlight=False)
+            else:
+                c.print(f"There are {len(acts)} actions; use /log 1 to /log {len(acts)}.")
+        else:
+            for a in acts[-30:]:
+                c.print(actionlog.one_line(a), markup=False, highlight=False)
+            if len(acts) > 30:
+                c.print(f"({len(acts) - 30} earlier actions not shown; /log <number> shows one in full)", markup=False, highlight=False)
+            c.print("/log <number> shows one action in full.", style="dim", markup=False, highlight=False)
     elif cmd == "plan":
         agent.mode = "plan"
         c.print("Mode: plan (read-only; the model will propose a plan)")

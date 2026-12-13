@@ -20,6 +20,7 @@ def isolated_home(tmp_path, monkeypatch):
     settings._WARNED.clear()
     commands._WARNED.clear()
     agents._WARNED.clear()
+    ui.quiet = False
     return home
 
 

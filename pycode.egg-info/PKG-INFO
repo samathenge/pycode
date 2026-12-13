@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pycode
-Version: 0.4.0b2
+Version: 0.4.0b3
 Summary: A Claude Code-style terminal coding agent for any OpenAI-compatible API or local model
 License: MIT
 Requires-Python: >=3.9
@@ -422,3 +422,18 @@ python -m pytest
 ## Notes on local models
 
 Tool calling is the weak spot for small models. Expect malformed calls or loops from ~7B models; prefer Qwen2.5-Coder 14B+/32B or Llama 3.1+ builds with tool support. Invalid tool JSON is returned to the model as an error so it can retry. For small context windows, set `/window` (e.g. 8000) so compaction kicks in early.
+
+## Hands-off mode: `/auto` and `/log`
+
+`/auto` turns on auto mode (no permission prompts) **and** quiet display: commands, their previews and their output are not
+printed. You see the model's short progress sentences, a spinner with a plain label ("Running a command..."), and one summary line
+at the end of each turn ("Done: 3 files read, 9 commands."). `/auto off` returns to ask mode.
+
+What stays in force in auto mode: deny rules, the "never delete permanently" guard (deletes go to the Recycle Bin/Trash),
+hooks, the read-before-edit rule, checkpoints (`/undo` reverts file edits), and any `ask` rule (which still prompts and shows the
+call). Web tools run without asking, so use `ask` or `edits` when reading untrusted sites.
+
+Nothing is hidden from you afterwards: every tool call and result is part of the conversation, which is saved in the session file
+(unless you use `--no-session`). `/log` lists what ran, newest last; `/log 7` shows action 7 in full (the command and its
+output). Resume a session with `--continue` and `/log` works on it too. The model can also answer "what did you do?" from the
+same history.

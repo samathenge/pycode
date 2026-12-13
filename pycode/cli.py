@@ -86,6 +86,8 @@ def _main(argv=None):
     base_url, key, model = resolve(provider, cfg, args, ask_key=args.ask_key)
 
     def live(line):
+        if ui.quiet:
+            return
         ui.console.print(line.rstrip("\n"), markup=False, highlight=False, style="dim")
 
     ws = Workspace(os.getcwd(), allow_outside=args.allow_outside, shell=args.shell or cfg.get("shell", "auto"), on_output=live)
