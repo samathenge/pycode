@@ -95,6 +95,7 @@ def _main(argv=None):
     agent = Agent(provider, model, base_url, key, ws, perms, mode=mode,
                   window=default_window(cfg, provider, base_url, args), debug=args.debug,
                   block_shell_delete=not cfg.get("allow_shell_delete", False))
+    agent.vision = bool(cfg.get("providers", {}).get(provider, {}).get("vision"))
     agent.sessions = sessions.SessionStore(ws.root)
     agent.save_sessions = not args.no_session and cfg.get("save_sessions", True) is not False
     note = gitinfo.refusal_notice(ws.root)

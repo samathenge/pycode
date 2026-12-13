@@ -6,7 +6,7 @@ import platform
 import re
 from pathlib import Path
 
-from . import gitinfo, textio, ui, web, websearch
+from . import gitinfo, images, richfiles, textio, ui, web, websearch
 from . import todos as todolist
 from .errors import ToolError
 from .ui import escape
@@ -24,10 +24,18 @@ def clip(text, limit=MAX_TOOL_OUTPUT):
 
 
 # -- reading / searching -----------------------------------------------------------------
-def t_read_file(ws, path, offset=1, limit=2000):
+def t_read_file(ws, path, offset=1, limit=2000, pages=None):
     p = ws.safe_path(path)
     if not p.is_file():
         raise ToolError(f"Not a file: {path}")
+    if richfiles.is_rich(p):
+        r = richfiles.read_rich(p, pages)
+        return richfiles.label(path, r.summary) + "\n" + r.text
+    if images.has_image_ext(p):
+        desc = images.describe_file(p)
+        if not desc:
+            raise ToolError(f"{path} has an image file name but its contents are not a PNG, JPEG, GIF or WebP image.")
+        return desc
     tf = textio.read(p)
     text = tf.text
     ws.mark_known(p)
@@ -107,6 +115,7 @@ def t_grep(ws, pattern, path=".", glob=None):
 def compute_write(ws, path, content):
     """Validate a write and return (path, old_text, new_text, layout); layout is (eol, encoding) of the existing file."""
     p = ws.safe_path(path)
+    richfiles.refuse_edit(p)
     if p.is_dir():
         raise ToolError(f"{path} is a directory")
     if p.exists():
@@ -121,6 +130,7 @@ def compute_write(ws, path, content):
 
 def compute_edit(ws, path, old_string, new_string, replace_all=False):
     p = ws.safe_path(path)
+    richfiles.refuse_edit(p)
     if not p.is_file():
         if old_string == "":
             textio.encode(new_string)
@@ -264,9 +274,12 @@ def _fn(name, desc, props, required):
 
 S = {"type": "string"}
 TOOLS = {
-    "read_file": (t_read_file, _fn("read_file", "Read a text file with line numbers. You must read a file before editing or overwriting it.",
+    "read_file": (t_read_file, _fn("read_file", "Read a text file with line numbers. You must read a file before editing or overwriting it. "
+                  "Also reads PDF, Jupyter notebook (.ipynb), Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files as extracted text (read-only; "
+                  "they cannot be edited with edit_file/write_file). For an image it only describes the file.",
                   {"path": S, "offset": {"type": "integer", "description": "1-based start line"},
-                   "limit": {"type": "integer", "description": "max lines (default 2000)"}}, ["path"])),
+                   "limit": {"type": "integer", "description": "max lines (default 2000)"},
+                   "pages": {"type": "string", "description": "PDF pages, notebook cells or slides to read, e.g. \"3\", \"1-5\" or \"6-\" (1-based); at most 20 PDF pages per call"}}, ["path"])),
     "write_file": (t_write_file, _fn("write_file", "Create a file or fully overwrite one. An existing file must have been read first.",
                    {"path": S, "content": S}, ["path", "content"])),
     "edit_file": (t_edit_file, _fn("edit_file", "Replace an exact string in a file. old_string must be unique unless replace_all is true. The file must have been read first.",

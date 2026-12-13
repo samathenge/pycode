@@ -166,6 +166,44 @@ For tasks with three or more steps the model keeps a checklist with `todo_write`
 
 Write `@src/app.py` (or `@"my folder/a file.txt"` for spaces) in a prompt and pycode appends the file's contents to your message, so the model doesn't need a `read_file` call. A folder (`@src`) adds a directory listing. Limits: 5 references per message, 20,000 characters per file (a longer file is cut and marked TRUNCATED; the model is told to use `read_file` for the rest). A file that was fully included counts as read for read-before-edit; a truncated one does not. Paths must be inside the project (unless `--allow-outside`). A reference to a path that doesn't exist is left as typed with a warning; a bare word such as `@property` or an email address is ignored without a warning.
 
+### Images and `/vision`
+
+`@photo.png` (or `@"my folder/shot.png"`) attaches an image to your prompt, but only when the model is marked vision-capable.
+Turn that on for the session with `/vision on` (`/vision off` to stop, `/vision` alone shows the state), or permanently for a
+provider in `~/.pycode/config.json`:
+
+```json
+{ "providers": { "openai": { "vision": true } } }
+```
+
+Without the flag, pycode prints "this model is not marked as vision-capable; use /vision on" and sends the prompt without the image.
+
+- PNG, JPEG, GIF and WebP; the file's first bytes are checked, not just its name. At most 3 images per prompt (extras are dropped with a note).
+- Each image must be 5 MB or less. A bigger one is shrunk if Pillow is installed (`python -m pip install "pycode[images]"`), otherwise refused.
+- Paths must be inside the project unless you started pycode with `--allow-outside`.
+- Saved sessions keep a placeholder such as `[image: shot.png, 123 KB]`, never the image data. A resumed session does not re-send images.
+- When the model calls `read_file` on an image it only gets a short description (type, size, dimensions); it never receives the bytes.
+
+### PDF, notebooks and Office files
+
+`read_file` and `@file` turn these into plain text (read-only; `edit_file` and `write_file` refuse them):
+
+| Type | Needs | Install |
+|---|---|---|
+| `.pdf` (text only, no OCR) | `pypdf` | `python -m pip install "pycode[pdf]"` |
+| `.docx`, `.xlsx`, `.pptx` | `python-docx`, `openpyxl`, `python-pptx` | `python -m pip install "pycode[office]"` |
+| `.ipynb` notebooks | nothing | built in |
+| everything above | | `python -m pip install "pycode[all]"` |
+
+PDFs show `--- page N ---` markers and the page count; ask for a range with `read_file`'s `pages` argument (`"1-5"`, at most 20 pages per
+call; `pages` also selects notebook cells and slides). Notebooks list each cell with its index, type and execution count, cut long outputs
+and omit images; nothing in them is ever run. Word files give headings, paragraphs and simple table rows; Excel files give sheet names and
+a capped cell grid (cached values, not recalculated); PowerPoint files give slide text and speaker notes. `.docm` is refused and `.xlsm` is
+read as data only; macros are never run.
+
+Safety limits: files over 25 MB are not parsed, output is capped at about 20,000 characters, parsing has a 30 second timeout, and a
+corrupt or password-protected file gives a short error. The extracted text is labelled as file content, never as instructions.
+
 ### Memory files: `PYCODE.md`
 
 Instructions for the agent, loaded into the system prompt in this order:

@@ -15,11 +15,13 @@ pycode/errors.py
 pycode/frontmatter.py
 pycode/gitinfo.py
 pycode/hooks.py
+pycode/images.py
 pycode/memory.py
 pycode/mentions.py
 pycode/permissions.py
 pycode/providers.py
 pycode/repl.py
+pycode/richfiles.py
 pycode/sessions.py
 pycode/settings.py
 pycode/shell.py
@@ -48,9 +50,11 @@ tests/test_frontmatter.py
 tests/test_gitinfo.py
 tests/test_help.py
 tests/test_hooks.py
+tests/test_images.py
 tests/test_memory.py
 tests/test_mentions.py
 tests/test_permissions.py
+tests/test_richfiles.py
 tests/test_sessions.py
 tests/test_settings.py
 tests/test_shell_specs.py

@@ -11,7 +11,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import config
+from . import config, images
 from .config import write_json_private
 
 KEEP = 30                  # sessions kept per project; older ones are deleted
@@ -57,7 +57,7 @@ class SessionStore:
         """Write the session atomically. `messages` must not include the system prompt."""
         data = {"version": VERSION, "id": sid, "created": created or time.time(), "updated": time.time(),
                 "cwd": str(self.root), "provider": provider, "model": model, "first_prompt": first_prompt,
-                "todos": todos, "messages": messages}
+                "todos": todos, "messages": images.strip_for_save(messages)}
         target = self.path(sid)
         tmp = target.with_suffix(".tmp")
         write_json_private(tmp, data)
@@ -76,7 +76,10 @@ class SessionStore:
     def load(self, sid):
         """The raw session dict, or None if missing or unreadable."""
         data = config.load_json(self.path(sid))
-        return data if isinstance(data.get("messages"), list) else None
+        if not isinstance(data.get("messages"), list):
+            return None
+        data["messages"] = images.sanitize_loaded(data["messages"])
+        return data
 
     def list(self):
         """SessionInfo for each readable session of this project, newest first."""

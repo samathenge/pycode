@@ -2,6 +2,7 @@
 import json
 
 CHARS_PER_TOKEN = 3.5
+IMAGE_TOKENS = 1000          # fixed estimate per attached image (never count base64 characters)
 
 SUMMARY_PROMPT = """You are condensing the earlier part of a coding-assistant conversation so work can continue with less context.
 Write a compact but complete summary covering:
@@ -12,8 +13,34 @@ Write a compact but complete summary covering:
 Keep exact file paths, names, error messages and numbers that matter. Do not invent anything. Plain text, no preamble."""
 
 
+def _is_image_part(p):
+    return isinstance(p, dict) and p.get("type") in ("image_url", "image")
+
+
+def content_text(content):
+    """Plain text of message content (a string, or a list of parts; images become a short marker)."""
+    if isinstance(content, list):
+        return "\n".join("[image]" if _is_image_part(p) else str(p.get("text", "")) if isinstance(p, dict) else str(p) for p in content)
+    return str(content or "")
+
+
+def prepend_text(content, prefix):
+    """`prefix` put in front of message content, keeping list content (and its images) intact."""
+    if isinstance(content, list):
+        for i, p in enumerate(content):
+            if isinstance(p, dict) and p.get("type") == "text":
+                return content[:i] + [dict(p, text=prefix + str(p.get("text", "")))] + content[i + 1:]
+        return [{"type": "text", "text": prefix}] + list(content)
+    return prefix + str(content or "")
+
+
 def message_chars(m):
-    n = len(str(m.get("content") or ""))
+    content = m.get("content")
+    if isinstance(content, list):
+        n = sum(int(IMAGE_TOKENS * CHARS_PER_TOKEN) if _is_image_part(p) else len(str(p.get("text", "") if isinstance(p, dict) else p))
+                for p in content)
+    else:
+        n = len(str(content or ""))
     for tc in m.get("tool_calls") or []:
         fn = tc.get("function", {})
         n += len(fn.get("name", "")) + len(fn.get("arguments", ""))
@@ -39,7 +66,7 @@ def render_transcript(msgs, per_message=1500, total=60_000):
     out = []
     for m in msgs:
         role = m["role"]
-        body = str(m.get("content") or "")
+        body = content_text(m.get("content"))
         if role == "tool":
             body = body if len(body) <= per_message else body[:per_message] + " ...[clipped]"
             out.append(f"[tool result] {body}")
@@ -79,7 +106,7 @@ def apply_summary(messages, split, summary):
     tail = [dict(m) for m in messages[split:]]
     note = "[Summary of the earlier conversation, condensed to save space]\n" + summary
     if tail and tail[0]["role"] == "user":
-        tail[0]["content"] = note + "\n\n[Latest message]\n" + str(tail[0].get("content") or "")
+        tail[0]["content"] = prepend_text(tail[0].get("content"), note + "\n\n[Latest message]\n")
         return [head] + tail
     return [head, {"role": "user", "content": note}] + tail
 
@@ -89,7 +116,7 @@ def truncate_fallback(messages, budget_tokens, keep_recent=6):
     def size():
         return estimate_tokens(messages)
     for m in messages[1:-keep_recent]:
-        if m["role"] == "tool" and len(m["content"]) > 300:
+        if m["role"] == "tool" and len(str(m.get("content") or "")) > 300:
             m["content"] = "[old tool output removed to save context]"
         if size() <= budget_tokens * 0.8:
             return
@@ -112,6 +139,8 @@ def first_problem(msgs):
     for i, m in enumerate(msgs):
         role = m.get("role") if isinstance(m, dict) else None
         if role not in ("user", "assistant", "tool"):
+            return i
+        if not isinstance(m.get("content"), (str, list, type(None))):
             return i
         if i == 0 and role != "user":
             return i

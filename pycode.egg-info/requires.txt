@@ -3,6 +3,24 @@ rich>=13.0
 send2trash>=1.8
 httpx>=0.24
 
+[all]
+pypdf
+python-docx
+openpyxl
+python-pptx
+Pillow
+
 [dev]
 pytest>=7
 pexpect>=4.8
+
+[images]
+Pillow
+
+[office]
+python-docx
+openpyxl
+python-pptx
+
+[pdf]
+pypdf

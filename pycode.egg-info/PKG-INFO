@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pycode
-Version: 0.4.0.dev6
+Version: 0.4.0b2
 Summary: A Claude Code-style terminal coding agent for any OpenAI-compatible API or local model
 License: MIT
 Requires-Python: >=3.9
@@ -13,6 +13,20 @@ Requires-Dist: httpx>=0.24
 Provides-Extra: dev
 Requires-Dist: pytest>=7; extra == "dev"
 Requires-Dist: pexpect>=4.8; extra == "dev"
+Provides-Extra: pdf
+Requires-Dist: pypdf; extra == "pdf"
+Provides-Extra: office
+Requires-Dist: python-docx; extra == "office"
+Requires-Dist: openpyxl; extra == "office"
+Requires-Dist: python-pptx; extra == "office"
+Provides-Extra: images
+Requires-Dist: Pillow; extra == "images"
+Provides-Extra: all
+Requires-Dist: pypdf; extra == "all"
+Requires-Dist: python-docx; extra == "all"
+Requires-Dist: openpyxl; extra == "all"
+Requires-Dist: python-pptx; extra == "all"
+Requires-Dist: Pillow; extra == "all"
 Dynamic: license-file
 
 # pycode
@@ -147,7 +161,7 @@ When an existing file is edited or overwritten, it is written back in the **same
 
 ### Network access
 
-pycode itself talks to exactly these places: **your model provider** (every prompt, the files and command output the model has seen, and tool results are sent there as part of the conversation), and, **only if you approve the call**, the web: `web_fetch` connects to the URL's host, `web_search` sends the query to your chosen search backend. Nothing is sent to a web host or search backend unless a web tool is approved (by you at the prompt, by a rule you added, or because you run `auto` mode, which asks about nothing). Web tools send no cookies, no credentials, and nothing from your files unless the model puts it in the URL or the query, which is why the prompt shows the full URL (and its domain) or the query before you answer. There is no telemetry. Hooks and `bash` commands you approve can of course do anything your user can do; subagents use the same provider connection and the same rules.
+pycode itself talks to exactly these places: **your model provider** (every prompt, the files and command output the model has seen, and tool results are sent there as part of the conversation), and, **only if you approve the call**, the web: `web_fetch` connects to the URL's host, `web_search` sends the query to your chosen search backend. Nothing is sent to a web host or search backend unless a web tool is approved (by you at the prompt, by a rule you added, or because you run `auto` mode, which asks about nothing). Web tools send no cookies, no credentials, and nothing from your files unless the model puts it in the URL or the query, which is why the prompt shows the full URL (and its domain) or the query before you answer. There is no telemetry. Hooks and `bash` commands you approve can of course do anything your user can do; subagents use the same provider connection and the same rules. Approved `bash` commands (such as `curl`) are not covered by the `web_fetch` protections; you approve every `bash` call.
 
 ### Plan mode
 
@@ -182,6 +196,44 @@ For tasks with three or more steps the model keeps a checklist with `todo_write`
 ### `@file` references
 
 Write `@src/app.py` (or `@"my folder/a file.txt"` for spaces) in a prompt and pycode appends the file's contents to your message, so the model doesn't need a `read_file` call. A folder (`@src`) adds a directory listing. Limits: 5 references per message, 20,000 characters per file (a longer file is cut and marked TRUNCATED; the model is told to use `read_file` for the rest). A file that was fully included counts as read for read-before-edit; a truncated one does not. Paths must be inside the project (unless `--allow-outside`). A reference to a path that doesn't exist is left as typed with a warning; a bare word such as `@property` or an email address is ignored without a warning.
+
+### Images and `/vision`
+
+`@photo.png` (or `@"my folder/shot.png"`) attaches an image to your prompt, but only when the model is marked vision-capable.
+Turn that on for the session with `/vision on` (`/vision off` to stop, `/vision` alone shows the state), or permanently for a
+provider in `~/.pycode/config.json`:
+
+```json
+{ "providers": { "openai": { "vision": true } } }
+```
+
+Without the flag, pycode prints "this model is not marked as vision-capable; use /vision on" and sends the prompt without the image.
+
+- PNG, JPEG, GIF and WebP; the file's first bytes are checked, not just its name. At most 3 images per prompt (extras are dropped with a note).
+- Each image must be 5 MB or less. A bigger one is shrunk if Pillow is installed (`python -m pip install "pycode[images]"`), otherwise refused.
+- Paths must be inside the project unless you started pycode with `--allow-outside`.
+- Saved sessions keep a placeholder such as `[image: shot.png, 123 KB]`, never the image data. A resumed session does not re-send images.
+- When the model calls `read_file` on an image it only gets a short description (type, size, dimensions); it never receives the bytes.
+
+### PDF, notebooks and Office files
+
+`read_file` and `@file` turn these into plain text (read-only; `edit_file` and `write_file` refuse them):
+
+| Type | Needs | Install |
+|---|---|---|
+| `.pdf` (text only, no OCR) | `pypdf` | `python -m pip install "pycode[pdf]"` |
+| `.docx`, `.xlsx`, `.pptx` | `python-docx`, `openpyxl`, `python-pptx` | `python -m pip install "pycode[office]"` |
+| `.ipynb` notebooks | nothing | built in |
+| everything above | | `python -m pip install "pycode[all]"` |
+
+PDFs show `--- page N ---` markers and the page count; ask for a range with `read_file`'s `pages` argument (`"1-5"`, at most 20 pages per
+call; `pages` also selects notebook cells and slides). Notebooks list each cell with its index, type and execution count, cut long outputs
+and omit images; nothing in them is ever run. Word files give headings, paragraphs and simple table rows; Excel files give sheet names and
+a capped cell grid (cached values, not recalculated); PowerPoint files give slide text and speaker notes. `.docm` is refused and `.xlsm` is
+read as data only; macros are never run.
+
+Safety limits: files over 25 MB are not parsed, output is capped at about 20,000 characters, parsing has a 30 second timeout, and a
+corrupt or password-protected file gives a short error. The extracted text is labelled as file content, never as instructions.
 
 ### Memory files: `PYCODE.md`
 
@@ -347,6 +399,14 @@ Set it up with `/search backend brave` and `/search key brave` (the key is typed
 ```
 
 (`{"search": {"backend": "brave", "api_key": "..."}}` also works, and `base_url` can be set per backend for a proxy or a test server.) **Keys live only in your user config file** (`~/.pycode/config.json`, mode 0600) or in the environment; they are **never** read from project settings files (a project could otherwise send your queries and key to a server of its choosing), never printed (`/search` only says "set"), never put in an error message, and sent only to the backend you chose. `/search` shows the current setup.
+
+### TLS / certificate problems
+
+If `web_fetch` says the certificate chain for a host could not be verified (certificate verification is always on and can't be turned off), pycode trusts the system certificate store plus the `certifi` bundle that comes with `httpx`. Try these in order:
+
+1. **Update Windows** (Windows Update): the system store may simply lack a current root certificate.
+2. **Add the missing certificate.** If you are behind a proxy that re-signs HTTPS traffic, export that proxy's root certificate as a PEM file (or a bundle that contains it) and point pycode at it, either with the `SSL_CERT_FILE` environment variable (`SSL_CERT_DIR` works too) or with this key in `~/.pycode/config.json`: `{"web": {"ca_bundle": "C:\\certs\\proxy-bundle.pem"}}`. `web.ca_bundle` is read from your user config only, never from project settings. If the file is missing or isn't a valid PEM file, you get a short error naming it.
+3. **Check for software that inspects HTTPS** (antivirus "web shield", a corporate proxy). Its certificate is what fails the check; see option 2.
 
 ## Context management
 

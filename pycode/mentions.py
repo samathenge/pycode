@@ -6,7 +6,7 @@ path at all (a bare `@property` or `@someone` is silently ignored).
 """
 import re
 
-from . import textio
+from . import images, richfiles, textio
 from .errors import ToolError
 from .tools import t_list_dir
 
@@ -54,11 +54,19 @@ def _looks_like_path(token, quoted):
 
 
 def expand(ws, text):
-    """Return (new_text, warnings). new_text is `text` plus a block with the referenced files."""
+    """Return (new_text, warnings). new_text is `text` plus a block with the referenced files. Images are not attached."""
+    new, warnings, _imgs = expand_ex(ws, text, vision=False)
+    return new, warnings
+
+
+def expand_ex(ws, text, vision=False):
+    """Return (new_text, warnings, images). Like expand(), and image files are attached (up to images.MAX_IMAGES) only when
+    `vision` is true; otherwise one warning says so and the prompt goes without them."""
     mentions = find_mentions(text)
     if not mentions:
-        return text, []
-    warnings, blocks, seen = [], [], set()
+        return text, [], []
+    warnings, blocks, seen, imgs = [], [], set(), []
+    novision_said = False
     for _m, token, quoted in mentions:
         p, used = _resolve(ws, token, quoted)
         if p is None:
@@ -74,6 +82,33 @@ def expand(ws, text):
             warnings.append(f"@{used}: only the first {MAX_FILES} references are expanded; ask the model to read_file it.")
             continue
         name = ws.rel(p)
+        if not p.is_dir() and images.has_image_ext(p):
+            if not vision:
+                if not novision_said:
+                    warnings.append(f"@{used}: {images.NOT_VISION}. Sent without the image.")
+                    novision_said = True
+                continue
+            if len(imgs) >= images.MAX_IMAGES:
+                warnings.append(f"@{used}: only {images.MAX_IMAGES} images per prompt; this one was not attached.")
+                continue
+            try:
+                img = images.load(p, name)
+            except ToolError as e:
+                warnings.append(f"@{used}: {e}")
+                continue
+            if img.note:
+                warnings.append(f"@{used}: {img.note}.")
+            imgs.append(img)
+            continue
+        if not p.is_dir() and richfiles.is_rich(p):
+            try:
+                r = richfiles.read_rich(p)
+            except ToolError as e:
+                warnings.append(f"@{used}: {e}; not included.")
+                continue
+            body = r.text if len(r.text) <= MAX_CHARS else r.text[:MAX_CHARS] + "\n[... truncated; use read_file with pages for the rest]"
+            blocks.append(f"{richfiles.label(name, r.summary)}\n--- {name} ---\n{body.rstrip(chr(10))}\n--- end {name} ---")
+            continue
         if p.is_dir():
             try:
                 listing = t_list_dir(ws, name)
@@ -106,7 +141,10 @@ def expand(ws, text):
             ws.mark_known(p)           # the model has seen the whole file, so it may edit it without read_file
             head = f"--- {name} ({body.count(chr(10)) + (0 if body.endswith(chr(10)) or not body else 1)} lines{enc_note}) ---"
         blocks.append(f"{head}\n{body.rstrip(chr(10))}\n--- end {name} ---")
+    if imgs:
+        listing = ", ".join(f"{i.name} ({images.LABEL[i.mime]}, {images.size_label(len(i.data))})" for i in imgs)
+        blocks.append(f"[Images attached with @ to this message: {listing}]")
     if not blocks:
-        return text, warnings
+        return text, warnings, imgs
     note = "[Files referenced with @ in the message above; their contents were inlined by pycode]"
-    return text + "\n\n" + note + "\n" + "\n\n".join(blocks), warnings
+    return text + "\n\n" + note + "\n" + "\n\n".join(blocks), warnings, imgs

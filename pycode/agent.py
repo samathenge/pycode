@@ -10,7 +10,7 @@ import openai
 
 from . import context as ctx
 from . import agents as agents_mod
-from . import gitinfo, memory, mentions
+from . import gitinfo, images, memory, mentions
 from . import todos as todos_mod
 from . import tools as T
 from . import ui
@@ -108,6 +108,7 @@ class Agent:
         self.calib = 1.0               # real tokens / estimated tokens, learned from API usage
         self.total_in = self.total_out = 0
         self.last_prompt_tokens = None
+        self.vision = False            # attach @image files? providers.<name>.vision in the config, or /vision on|off
         self.notes = []                # one-off notes (e.g. "the user undid your edits") for the next prompt
         self.hooks = None              # a hooks.HookManager; set by the CLI
         self.run_id = uuid.uuid4().hex[:12]   # session id for hooks before a session file exists
@@ -451,7 +452,7 @@ class Agent:
         self.ws.checkpoints.begin_turn(user_text)
         if not self.first_prompt:
             self.first_prompt = " ".join(user_text.split())[:200]
-        expanded, warnings = mentions.expand(self.ws, user_text)
+        expanded, warnings, imgs = mentions.expand_ex(self.ws, user_text, vision=self.vision)
         for w in warnings:
             ui.console.print(f"[yellow]{escape(w)}[/]")
         if hook_context:
@@ -460,6 +461,8 @@ class Agent:
         if self.notes:
             content = "[Notes from the user's session: " + " ".join(self.notes) + "]\n\n" + content
             self.notes = []
+        if imgs:
+            content = images.build_content(content, imgs)
         self.messages.append({"role": "user", "content": content})
         overflowed = False
         try:

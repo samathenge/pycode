@@ -28,6 +28,7 @@ HELP = """[bold]Commands[/]
   /deny <rule> \\[project|local|user]    always block, e.g. /deny bash(git push*)
   /ask <rule> \\[project|local|user]     always ask first, even if an allow rule or the mode would let it through
   /context               show how full the conversation is
+  /vision \\[on|off]      attach @image files to your prompts (only for vision-capable models); /vision alone shows the state
   /window <tokens>       set the model's context size (default 100000; 16000 for local models)
   /compact \\[focus]       summarize older conversation to free context
   /jobs                  list background jobs; /kill <id> stops one
@@ -57,6 +58,7 @@ Start a line with "# " to save a note to your PYCODE.md. Rules: bash(<pattern>),
 def switch_provider(agent, provider, url, key, model):
     agent.provider, agent.base_url, agent.api_key, agent.model = provider, url, key, model
     agent.client = make_client(key, url, agent.debug)
+    agent.vision = bool(config.load_config().get("providers", {}).get(provider, {}).get("vision"))
 
 
 def banner(agent):
@@ -76,7 +78,7 @@ def _scope_split(rest):
 
 BUILTIN_COMMANDS = frozenset({
     "exit", "quit", "help", "clear", "mode", "plan", "model", "models", "test", "debug", "save", "custom", "provider", "compact",
-    "context", "window", "undo", "checkpoints", "permissions", "allow", "deny", "ask", "todos", "memory", "init", "resume",
+    "context", "window", "vision", "undo", "checkpoints", "permissions", "allow", "deny", "ask", "todos", "memory", "init", "resume",
     "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search"})
 
 
@@ -416,6 +418,16 @@ def handle_command(agent, line):
         c.print(f"{i['messages']} messages, about {i['tokens']:,} of {i['window']:,} tokens ({i['percent']}%), {src}. "
                 f"Auto-compacts at 80%.\nSession totals: {i['total_in']:,} tokens in, {i['total_out']:,} out "
                 f"(only counted if the provider reports usage).", markup=False, highlight=False)
+    elif cmd == "vision":
+        if rest in ("on", "off"):
+            agent.vision = rest == "on"
+        elif rest:
+            c.print("Usage: /vision on|off")
+            return
+        flag = config.load_config().get("providers", {}).get(agent.provider, {}).get("vision")
+        c.print(f"Vision (attaching @image files): {'on' if agent.vision else 'off'}"
+                + (f"  (providers.{agent.provider}.vision is set in the config)" if flag else "")
+                + ("" if agent.vision else "  Use /vision on only if this model accepts images."), markup=False, highlight=False)
     elif cmd == "window":
         if rest.isdigit() and int(rest) >= 1000:
             agent.window = int(rest)

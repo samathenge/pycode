@@ -13,6 +13,10 @@ dependencies = ["openai>=1.40", "rich>=13.0", "send2trash>=1.8", "httpx>=0.24"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "pexpect>=4.8"]
+pdf = ["pypdf"]
+office = ["python-docx", "openpyxl", "python-pptx"]
+images = ["Pillow"]
+all = ["pypdf", "python-docx", "openpyxl", "python-pptx", "Pillow"]
 
 [project.scripts]
 pycode = "pycode.cli:main"
