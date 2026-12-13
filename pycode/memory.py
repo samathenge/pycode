@@ -65,9 +65,12 @@ def load(ws):
     """[(scope, display_name, text)] for each memory file that exists, in load order."""
     out = []
     u = user_memory_path()
+    label = "~/.pycode/PYCODE.md"
+    if not u.is_file() and (config.CLAUDE_DIR / "CLAUDE.md").is_file():     # Claude Code's user memory, read only, used when ours is absent
+        u, label = config.CLAUDE_DIR / "CLAUDE.md", "~/.claude/CLAUDE.md"
     if u.is_file():
         try:
-            out.append(("user", "~/.pycode/PYCODE.md", _cap(expand_imports(u, _read(u, USER_LIMIT * 4)), USER_LIMIT)))
+            out.append(("user", label, _cap(expand_imports(u, _read(u, USER_LIMIT * 4)), USER_LIMIT)))
         except OSError:
             pass
     p = project_memory_path(ws.root)

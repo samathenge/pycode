@@ -16,6 +16,7 @@ class Workspace:
         self.shell = ShellManager(self.root, allow_outside=allow_outside, pref=shell)
         self.checkpoints = Checkpoints(self.root, base=checkpoint_base)
         self.todos = []                     # the model's to-do list: [{content, status}]
+        self.allow_local_web = False        # --allow-local-web: web_fetch may reach loopback/private addresses
         self._known = {}                    # path -> (mtime_ns, size) as of the last read/write by the agent
 
     # -- paths -----------------------------------------------------------------

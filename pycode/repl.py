@@ -8,7 +8,9 @@ except ImportError:
 
 from rich.panel import Panel
 
-from . import __version__, config, memory, permissions, sessions, ui
+from . import __version__, commands, config, hooks, memory, permissions, sessions, settings, trust, ui
+from . import agents as agents_mod
+from . import websearch
 from . import todos as todos_mod
 from .diagnostics import describe_error, run_checks
 from .providers import PROVIDERS, make_client, prompt_custom, resolve, save_provider
@@ -21,9 +23,10 @@ HELP = """[bold]Commands[/]
   /plan                  shortcut for /mode plan
   /undo                  roll back the file changes of your last prompt (write_file/edit_file only)
   /checkpoints           list the prompts that changed files (newest last)
-  /permissions           show allow/deny rules; /permissions rm <rule> removes one
-  /allow <rule> \\[project|user]   always allow, e.g. /allow bash(git status*)  or  /allow edit_file
-  /deny <rule> \\[project|user]    always block, e.g. /deny bash(git push*)
+  /permissions           show allow/ask/deny rules and where each came from; /permissions rm <rule> removes one
+  /allow <rule> \\[project|local|user]   always allow, e.g. /allow bash(git status*)  or  /allow edit_file
+  /deny <rule> \\[project|local|user]    always block, e.g. /deny bash(git push*)
+  /ask <rule> \\[project|local|user]     always ask first, even if an allow rule or the mode would let it through
   /context               show how full the conversation is
   /window <tokens>       set the model's context size (default 100000; 16000 for local models)
   /compact \\[focus]       summarize older conversation to free context
@@ -40,6 +43,11 @@ HELP = """[bold]Commands[/]
   /memory                show which memory files (PYCODE.md) are loaded
   /resume                pick an earlier conversation from this folder to continue
   /sessions              list this folder's saved conversations; /sessions clear moves them to the Trash
+  /commands              list your custom slash commands (markdown files in .pycode/commands)
+  /agents                list the subagents the task tool can use (built-in and your own) and their state
+  /search                show the web_search setup; /search backend <name> [url]; /search key [backend] (hidden input)
+  /hooks                 list configured hooks and whether each is active
+  /trust                 review and trust this project's hooks and allow rules (asks once; /hooks trust does the same)
   /clear                 reset the conversation (starts a new saved session)
   /exit                  quit
 [dim]Ctrl-C interrupts the current turn. Mention files with @path (or @"a path with spaces") to include them in your message.
@@ -61,9 +69,157 @@ def banner(agent):
 
 def _scope_split(rest):
     parts = rest.rsplit(None, 1)
-    if len(parts) == 2 and parts[1] in ("project", "user", "session"):
+    if len(parts) == 2 and parts[1] in ("project", "user", "session", "local"):
         return parts[0], parts[1]
     return rest, "session"
+
+
+BUILTIN_COMMANDS = frozenset({
+    "exit", "quit", "help", "clear", "mode", "plan", "model", "models", "test", "debug", "save", "custom", "provider", "compact",
+    "context", "window", "undo", "checkpoints", "permissions", "allow", "deny", "ask", "todos", "memory", "init", "resume",
+    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search"})
+
+
+def command_grants(agent, cmd):
+    """What a command file would change for its turn: mode other than the current one (or plan), and allowed-tools."""
+    grants = []
+    if cmd.mode and cmd.mode not in ("plan", agent.mode):
+        grants.append(f"switch to {cmd.mode} mode for its turn (you are in {agent.mode} mode)")
+    if cmd.allowed_rules:
+        grants.append("run these without asking during its turn: " + ", ".join(cmd.allowed_rules))
+    return grants
+
+
+def confirm_command(agent, cmd):
+    """A command file from the *project* that grants permissions needs your confirmation before it runs: y = once,
+    a = always for this exact file content, anything else (or end of input) = don't run. Commands that grant nothing, or only
+    switch to plan mode, and user-level command files need none."""
+    if cmd.scope != "project":
+        return True
+    grants = command_grants(agent, cmd)
+    if not grants:
+        return True
+    if settings.is_command_trusted(agent.ws.root, cmd.path, cmd.digest):
+        return True
+    c = ui.console
+    c.print(f"[bold yellow]/{escape(cmd.name)}[/] comes from this project ({escape(cmd.label)}), which may not be yours, and it asks to:")
+    for g in grants:
+        c.print(f"  - {escape(g)}")
+    try:
+        ans = c.input("[bold yellow]Run it? \\[y]es once / \\[a]lways for this exact file / anything else = no: [/]").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        ans = ""
+    if ans in ("a", "always"):
+        settings.trust_command(agent.ws.root, cmd.path, cmd.digest)
+        return True
+    if ans in ("y", "yes"):
+        return True
+    c.print(f"[dim]/{escape(cmd.name)} was not run.[/]")
+    return False
+
+
+def run_custom_command(agent, cmd, argtext):
+    """Send a custom command's body as a prompt. `mode` and `allowed-tools` apply to this one turn only."""
+    c = ui.console
+    body = commands.render(cmd.body, argtext)
+    if not body.strip():
+        c.print(f"[red]/{escape(cmd.name)} has no body to send ({escape(cmd.label)}).[/]")
+        return
+    if not confirm_command(agent, cmd):
+        return
+    c.print(f"[dim]/{escape(cmd.name)}  ({escape(cmd.label)})[/]")
+    notes = []
+    if cmd.allowed_rules:
+        notes.append("allows without asking this turn: " + ", ".join(cmd.allowed_rules))
+    if cmd.mode and cmd.mode != agent.mode:
+        notes.append(f"runs in {cmd.mode} mode for this turn")
+    if notes:
+        c.print("[yellow]This command " + escape("; ".join(notes)) + escape(" (deny rules and the shell-delete guard still apply).") + "[/]")
+    before = agent.mode
+    if cmd.mode:
+        agent.mode = cmd.mode
+    agent.perms.set_turn_allow(cmd.allowed_rules)
+    try:
+        run_prompt(agent, body)
+    finally:
+        agent.perms.clear_turn_allow()
+        if cmd.mode and agent.mode == cmd.mode:      # unchanged (a plan the user approved switches the mode: keep that)
+            agent.mode = before
+
+
+def search_command(rest):
+    """/search: configure web_search. The key goes to ~/.pycode/config.json (0600), is typed hidden and is never shown again."""
+    c = ui.console
+    parts = rest.split()
+    if not parts:
+        for line in websearch.status_lines():
+            c.print(line, markup=False, highlight=False)
+        c.print("Backends: brave (key), tavily (key), searxng (your own server, no key), duckduckgo (no key, experimental).", style="dim", markup=False, highlight=False)
+    elif parts[0] == "backend" and len(parts) >= 2:
+        err = websearch.set_backend(parts[1], parts[2] if len(parts) > 2 else None)
+        c.print(escape(err) if err else f"Search backend set to {parts[1].lower()}.")
+    elif parts[0] == "key":
+        backend = (parts[1] if len(parts) > 1 else str(websearch.settings().get("backend") or "")).lower()
+        if backend not in websearch.ENV_KEYS:
+            c.print("Say which backend: /search key brave  or  /search key tavily (the other backends need no key).")
+            return
+        try:
+            key = c.input(f"API key for {backend} (typing is hidden; stored in ~/.pycode/config.json only): ", password=True).strip()
+        except (EOFError, KeyboardInterrupt):
+            key = ""
+        if not key:
+            c.print("Cancelled; nothing was saved.")
+            return
+        websearch.set_key(backend, key)
+        c.print(f"Saved the {backend} key.")
+    else:
+        c.print("Usage: /search   |   /search backend <brave|tavily|searxng|duckduckgo> [base_url]   |   /search key [backend]")
+
+
+def trust_command(agent):
+    """/trust: re-read the project's hooks and allow rules and ask about whatever isn't trusted yet."""
+    c = ui.console
+    lines = agent.hooks.retrust() if agent.hooks is not None else trust.review(agent, True)
+    for line in lines:
+        c.print(line, style="dim", markup=False, highlight=False)
+    inactive = agent.perms.inactive
+    c.print(f"Project allow rules: {'none' if not agent.perms.project_allow else ('trusted' if agent.perms.project_trusted else str(len(inactive)) + ' inactive (not trusted)')}.",
+            markup=False, highlight=False)
+    if agent.hooks is not None:
+        for line in agent.hooks.describe():
+            c.print(line, markup=False, highlight=False)
+
+
+def agents_listing(agent):
+    c = ui.console
+    found, warnings = agents_mod.discover(agent.ws.root)
+    for d in sorted(found.values(), key=lambda x: (x.scope != "builtin", x.name.casefold())):
+        tools = "all tools the mode allows" if "*" in d.tools else ", ".join(d.tools) or "none"
+        if d.scope == "builtin":
+            state = "built-in"
+        elif agents_mod.needs_confirmation(d):
+            state = ("trusted (this exact file)" if settings.is_file_trusted(agent.ws.root, "agents", d.path, d.digest)
+                     else "asks before first use (project file with more than read-only tools)")
+        else:
+            state = "ready"
+        c.print(f"{d.name}  [{tools}; {d.max_steps} steps]  {d.description}", markup=False, highlight=False)
+        c.print(f"    {d.label}: {state}", markup=False, highlight=False)
+    for w in warnings:
+        c.print(w, style="dim", markup=False, highlight=False)
+
+
+def commands_listing(agent):
+    c = ui.console
+    found, warnings = commands.discover(agent.ws.root, BUILTIN_COMMANDS)
+    if not found:
+        c.print("No custom commands. Put a markdown file in .pycode/commands/ (this project) or ~/.pycode/commands/ (all projects); "
+                "its name becomes the command, e.g. review.md -> /review. $ARGUMENTS in the body is replaced by what you type after it.")
+    for cmd in sorted(found.values(), key=lambda x: x.name.casefold()):
+        hint = f" {cmd.argument_hint}" if cmd.argument_hint else ""
+        extra = " [mode: " + cmd.mode + "]" if cmd.mode else ""
+        c.print(f"/{cmd.name}{hint}  {cmd.description}{extra}   ({cmd.label})", markup=False, highlight=False)
+    for w in warnings:
+        c.print(w, style="dim", markup=False, highlight=False)
 
 
 def run_prompt(agent, text):
@@ -197,8 +353,10 @@ def handle_command(agent, line):
     elif cmd == "help":
         c.print(HELP)
     elif cmd == "clear":
+        hooks.fire_session(agent, "SessionEnd", "clear")
         agent.reset()
         c.print("Conversation cleared.")
+        hooks.fire_session(agent, "SessionStart", "clear")
     elif cmd == "mode" and rest in ("ask", "edits", "auto", "plan"):
         agent.mode = rest
         c.print(f"Mode: {rest}" + ("  (read-only; the model will propose a plan)" if rest == "plan" else ""))
@@ -286,16 +444,22 @@ def handle_command(agent, line):
         if rest.startswith("rm "):
             rule = rest[3:].strip()
             c.print("Removed." if agent.perms.remove(rule) else "No such rule.")
+            if agent.perms.last_note:
+                c.print(agent.perms.last_note, style="dim", markup=False, highlight=False)
             return
-        rules = agent.perms.rules()
+        rules = agent.perms.rules_detailed()
         if not rules:
             c.print("No rules yet. Add one with /allow bash(git status*) or /deny bash(git push*).")
-        for kind, rule, scope in rules:
-            c.print(f"{kind:<6} {rule}   ({scope})", markup=False, highlight=False)
-    elif cmd in ("allow", "deny") and rest:
+        for kind, rule, scope, label in rules:
+            c.print(f"{kind:<6} {rule}   ({scope}: {label})" if scope != "session" else f"{kind:<6} {rule}   (session)", markup=False, highlight=False)
+        for w in agent.perms.settings.warnings:
+            c.print(w, style="dim", markup=False, highlight=False)
+    elif cmd in ("allow", "deny", "ask") and rest:
         rule, scope = _scope_split(rest)
         err = agent.perms.add(cmd, rule, scope)
         c.print(f"[red]{escape(err)}[/]" if err else f"Added {cmd} rule ({scope}): {escape(rule)}")
+        if agent.perms.last_note and not err:
+            c.print(agent.perms.last_note, style="dim", markup=False, highlight=False)
         warn = permissions.rule_warning(rule) if cmd == "allow" and not err else None
         if warn:
             c.print(f"[yellow]{escape(warn)}[/]")
@@ -336,8 +500,33 @@ def handle_command(agent, line):
             c.print(escape(f"{rest}: {ws.shell.kill(rest)}"))
         except Exception as e:
             c.print(f"[red]{escape(str(e))}[/]")
+    elif cmd == "trust":
+        trust_command(agent)
+    elif cmd == "commands":
+        commands_listing(agent)
+    elif cmd == "agents":
+        agents_listing(agent)
+    elif cmd == "search":
+        search_command(rest)
+    elif cmd == "hooks":
+        if agent.hooks is None:
+            c.print("Hooks are not loaded in this session.")
+        elif rest in ("trust", "reload"):
+            trust_command(agent)
+        else:
+            for line in agent.hooks.describe():
+                c.print(line, markup=False, highlight=False)
     else:
-        c.print("Unknown or incomplete command. /help")
+        custom = None
+        if cmd.casefold() not in {b.casefold() for b in BUILTIN_COMMANDS}:
+            found, warnings = commands.discover(ws.root, BUILTIN_COMMANDS)
+            custom = found.get(cmd.casefold())
+            for w in warnings:
+                c.print(w, style="dim", markup=False, highlight=False)
+        if custom:
+            run_custom_command(agent, custom, rest)
+        else:
+            c.print("Unknown or incomplete command. /help (custom commands: /commands)")
 
 
 def repl(agent, intro=None):

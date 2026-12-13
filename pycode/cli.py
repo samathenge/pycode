@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import config, gitinfo, sessions, ui
+from . import config, gitinfo, hooks, sessions, ui
 from .agent import Agent
 from .permissions import PermissionManager
 from .providers import PROVIDERS, is_local_url, pick_provider, prompt_custom, resolve
@@ -33,6 +33,7 @@ def build_parser():
     grp.add_argument("--resume", nargs="?", const="", metavar="ID", help="pick a saved conversation for this folder to continue (or give its id)")
     ap.add_argument("--no-session", action="store_true", help="don't save this conversation to disk (also: \"save_sessions\": false in config.json)")
     ap.add_argument("--allow-outside", action="store_true", help="let tools touch files outside the project dir")
+    ap.add_argument("--allow-local-web", action="store_true", help="let web_fetch reach localhost and private-network addresses (link-local and cloud metadata stay blocked)")
     return ap
 
 
@@ -88,6 +89,7 @@ def _main(argv=None):
         ui.console.print(line.rstrip("\n"), markup=False, highlight=False, style="dim")
 
     ws = Workspace(os.getcwd(), allow_outside=args.allow_outside, shell=args.shell or cfg.get("shell", "auto"), on_output=live)
+    ws.allow_local_web = args.allow_local_web
     perms = PermissionManager(ws.root)
     mode = args.mode or cfg.get("mode", "ask")
     agent = Agent(provider, model, base_url, key, ws, perms, mode=mode,
@@ -99,12 +101,28 @@ def _main(argv=None):
     if note:
         ui.console.print(note, style="dim", markup=False, highlight=False)
     intro = restore_session(agent, args)
-    if args.prompt:
-        for line in intro or []:
-            ui.console.print(escape(line))
-        agent.run_turn(args.prompt)
-    else:
-        repl(agent, intro)
+    startup_notes(agent, args)
+    started = "resume" if agent.session_id else "startup"
+    hooks.fire_session(agent, "SessionStart", started)
+    try:
+        if args.prompt:
+            for line in intro or []:
+                ui.console.print(escape(line))
+            agent.run_turn(args.prompt)
+        else:
+            repl(agent, intro)
+    finally:
+        hooks.fire_session(agent, "SessionEnd", "exit")
+
+
+def startup_notes(agent, args):
+    """Hooks (with the trust prompt for project hooks) and one-time notices about settings files."""
+    agent.hooks = hooks.HookManager(agent)
+    interactive = sys.stdin.isatty() and not args.prompt
+    agent.can_ask = interactive
+    lines = list(agent.perms.settings.warnings) + agent.hooks.load(interactive=interactive)
+    for line in lines:
+        ui.console.print(line, style="dim", markup=False, highlight=False)
 
 
 SAVING_OFF = "Saving sessions is turned off (--no-session or save_sessions: false)."

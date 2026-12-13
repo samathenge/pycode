@@ -40,3 +40,6 @@ def write_config(cfg):
 
 def project_settings_path(root):
     return Path(root) / ".pycode" / "settings.json"
+
+# Claude Code's folder, read (never written) for the files pycode can also use: settings, commands, skills, agents, memory.
+CLAUDE_DIR = Path.home() / ".claude"

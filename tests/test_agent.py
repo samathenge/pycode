@@ -91,7 +91,7 @@ def test_plan_mode_flow(agent, server, ws, monkeypatch):
     ]
     agent.run_turn("plan something")
     names = {t["function"]["name"] for t in server.requests[0]["tools"]}
-    assert names == {"read_file", "list_dir", "glob", "grep", "bash_output", "todo_write", "exit_plan_mode"}
+    assert names == {"read_file", "list_dir", "glob", "grep", "bash_output", "todo_write", "exit_plan_mode", "task"}
     assert "not available in plan mode" in server.requests[1]["messages"][-1]["content"]
     assert not (ws.root / "x.txt").exists()
     assert agent.mode == "edits"
@@ -154,14 +154,14 @@ def test_auto_compaction_summarizes(agent, server):
 
 
 def test_compaction_falls_back_when_summary_fails(agent, server):
-    agent.window = 2000
-    for i in range(10):
+    agent.window = 4000       # comfortably above the fixed overhead (system prompt + tool schemas), which grows with features
+    for i in range(14):
         agent.messages.append({"role": "user", "content": "q" * 800})
         agent.messages.append({"role": "assistant", "content": "a" * 800})
     server.script = [{"status": 400, "message": "nope"}, {"text": "done"}]
     agent.run_turn("next")
     assert agent.messages[-1]["content"] == "done"
-    assert agent.context_tokens() < 2000
+    assert agent.context_tokens() < 4000
 
 
 def test_context_overflow_error_triggers_compaction(agent, server):

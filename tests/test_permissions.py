@@ -114,7 +114,6 @@ from pycode.permissions import rule_warning   # noqa: E402
     ("python hello.py && rm -rf x", None),
     ("git status", "bash(git status*)"),
     ("npm test", "bash(npm test*)"),
-    ("pip install x", "bash(pip install*)"),
     ("docker ps", "bash(docker ps*)"),
     ("ls -la", "bash(ls*)"),
 ])
@@ -137,7 +136,7 @@ def test_rule_warning_for_broad_interpreter_rules(rule):
 
 
 @pytest.mark.parametrize("rule", ["bash(python hello.py*)", "bash(python -m pytest*)", "bash(node app.js*)", "bash(pwsh -File x.ps1*)",
-                                  "bash(git status*)", "bash(ls*)", "bash", "edit_file", "write_file(src/*)", "bash(npm test*)"])
+                                  "bash(git status*)", "bash(ls*)", "edit_file", "write_file(src/*)", "bash(npm test*)"])
 def test_no_warning_for_pinned_or_other_rules(rule):
     assert rule_warning(rule) is None
 
@@ -191,3 +190,107 @@ def test_approval_prompt_hides_always_for_inline_interpreter_code(agent, monkeyp
     assert "lways" not in prompts[0] and "roject" not in prompts[0] and "\\[y]es" in prompts[0]
     agent.approve("bash", {"command": "python hello.py"})
     assert "lways this session" in prompts[1] and "roject rule" in prompts[1]
+
+
+# -- run-style and installing subcommands (decided after the 2A review) -----------------------------------------------
+@pytest.mark.parametrize("cmd", [
+    "uv run pytest", "uv tool run ruff", "uv tool install x", "uvx ruff", "pipx run cowsay hi", "pipx install x", "poetry run pytest",
+    "npx prettier .", "npm exec foo", "npm init foo", "npm create vite", "pnpm dlx create-x", "pnpm exec x", "yarn dlx x", "yarn exec x",
+    "bunx x", "bun x foo", "bun add left-pad",
+    "docker run alpine echo", "docker exec -it c sh", "docker compose run web sh", "docker-compose run web", "docker container run x",
+    "docker -H tcp://h run x", "kubectl exec p -- sh", "kubectl run x --image y",
+    "cargo run", "cargo run --release", "cargo install ripgrep", "go run .", "go install x@latest", "dotnet run", "dotnet tool run x",
+    "pip install requests", "pip3 install requests", "pip install -e .", "pip install -U pip", "python -m pip install x", "py -m pip install x",
+    "npm install lodash", "npm i lodash", "npm install -D typescript", "pnpm add x", "yarn add x", "uv add x", "uv pip install x", "poetry add x",
+    "conda install x", "conda run python x.py", "bundle exec rake", "gem install x", "brew install x", "deno eval 1", "deno run -A https://x/y.ts",
+])
+def test_run_style_and_install_commands_get_no_always_option(cmd):
+    assert suggest("bash", {"command": cmd}) is None
+    assert suggest("bash", {"command": cmd}, "project") is None
+
+
+@pytest.mark.parametrize("cmd,expected", [
+    ("npm run build", "bash(npm run build*)"),
+    ("pnpm run lint", "bash(pnpm run lint*)"),
+    ("npm test", "bash(npm test*)"),
+    ("pip install -r requirements.txt", "bash(pip install -r requirements.txt*)"),
+    ("pip3 install -r dev/requirements.txt -q", "bash(pip3 install -r dev/requirements.txt*)"),
+    ("python -m pip install -r requirements.txt", "bash(python -m pip install -r requirements.txt*)"),
+    ("make test", "bash(make test*)"),
+    ("make", "bash(make)"),
+    ("make -j4 test", None),
+    ("npm ci", "bash(npm ci)"),
+    ("npm install", "bash(npm install)"),
+    ("npm install --legacy-peer-deps", "bash(npm install --legacy-peer-deps)"),
+    ("docker compose up -d", "bash(docker compose up*)"),
+    ("docker image ls", "bash(docker image ls*)"),
+    ("docker ps", "bash(docker ps*)"),
+    ("kubectl get pods", "bash(kubectl get*)"),
+    ("cargo build", "bash(cargo build*)"),
+    ("cargo test", "bash(cargo test*)"),
+    ("go test ./...", "bash(go test*)"),
+    ("dotnet build", "bash(dotnet build*)"),
+    ("uv sync", "bash(uv sync*)"),
+    ("bun run dev", "bash(bun run dev*)"),
+    ("bun app.ts", "bash(bun app.ts*)"),
+    ("deno run main.ts", "bash(deno run main.ts*)"),
+    ("git status", "bash(git status*)"),
+    ("gh pr list", "bash(gh pr*)"),
+    ("pytest -q", "bash(pytest*)"),
+    ("ruff check .", "bash(ruff*)"),
+])
+def test_pinned_suggestions_stay(cmd, expected):
+    assert suggest("bash", {"command": cmd}) == expected
+
+
+def test_pinned_rules_do_not_open_the_run_hole(perms):
+    perms.add("allow", suggest("bash", {"command": "docker compose up -d"}))
+    perms.add("allow", suggest("bash", {"command": "pip install -r requirements.txt"}))
+    perms.add("allow", suggest("bash", {"command": "npm run build"}))
+    assert perms.check("bash", {"command": "docker compose up"}) == "allow"
+    assert perms.check("bash", {"command": "pip install -r requirements.txt"}) == "allow"
+    assert perms.check("bash", {"command": "npm run build -- --watch"}) == "allow"
+    for evil in ("docker compose run web sh", "docker run alpine", "pip install evil", "pip install -r https://x/y.txt; pip install evil",
+                 "npm run other", "npx evil"):
+        assert perms.check("bash", {"command": evil}) == "ask", evil
+
+
+def test_approval_prompt_offers_nothing_for_run_style_commands(agent, monkeypatch):
+    from pycode import ui
+    prompts = []
+    agent.mode = "ask"
+    monkeypatch.setattr(ui.console, "input", lambda p, *a, **k: prompts.append(p) or "n")
+    for cmd in ("uv run pytest", "npx prettier .", "docker run alpine", "pip install requests", "cargo install x", "npm install lodash"):
+        agent.approve("bash", {"command": cmd})
+    assert len(prompts) == 6
+    assert all("lways" not in p and "roject" not in p for p in prompts)
+    agent.approve("bash", {"command": "npm run build"})
+    assert "lways this session" in prompts[-1]
+
+
+@pytest.mark.parametrize("rule", ["bash", "bash(*)", "bash(**)", "bash( * )"])
+def test_allow_everything_rules_warn(rule, agent, capsys):
+    from pycode import repl
+    repl.handle_command(agent, f"/allow {rule}")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "every shell command run without asking" in out
+
+
+@pytest.mark.parametrize("rule", ["bash(uv run*)", "bash(npx*)", "bash(docker run*)", "bash(pip install*)", "bash(cargo install*)", "bash(npm install*)",
+                                  "bash(docker compose run*)", "bash(poetry run*)"])
+def test_run_style_allow_rules_warn(rule):
+    assert rule_warning(rule) and rule_warning(rule).startswith("Warning:")
+
+
+@pytest.mark.parametrize("rule", ["bash(docker run alpine echo hi)", "bash(pip install -r requirements.txt*)", "bash(docker ps*)", "bash(cargo build*)",
+                                  "bash(npm run build*)", "bash(make test*)", "bash(docker compose up*)"])
+def test_pinned_rules_do_not_warn(rule):
+    assert rule_warning(rule) is None
+
+
+def test_allow_everything_warning_is_only_for_allow(agent, capsys):
+    from pycode import repl
+    repl.handle_command(agent, "/deny bash(*)")
+    assert "Warning" not in capsys.readouterr().out
+    repl.handle_command(agent, "/allow edit_file")
+    assert "Warning" not in capsys.readouterr().out

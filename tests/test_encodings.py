@@ -218,11 +218,12 @@ def test_memory_import_in_cp1252(ws):
     assert "naïve £ rule" in memory.load(ws)[0][2]
 
 
-def test_settings_json_with_bom_or_utf16_still_loads(ws):
+def test_settings_json_with_bom_or_utf16_still_loads(ws, trust_project):
     (ws.root / ".pycode").mkdir()
     settings = ws.root / ".pycode" / "settings.json"
     body = '{"permissions": {"allow": ["bash(git status*)"]}}'
     settings.write_bytes(b"\xef\xbb\xbf" + body.encode("utf-8"))
+    trust_project(ws.root)                                   # project allow rules need the one-time trust
     assert PermissionManager(ws.root).check("bash", {"command": "git status"}) == "allow"
     settings.write_bytes(b"\xff\xfe" + body.encode("utf-16-le"))
     assert PermissionManager(ws.root).check("bash", {"command": "git status"}) == "allow"
