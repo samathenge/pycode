@@ -16,6 +16,7 @@ and never `task`, `exit_plan_mode` or `todo_write`. With no `tools` line an agen
 A *project* agent file that lists anything beyond those read-only tools needs a confirmation before its first use
 (see subagent.confirm_agent).
 """
+import re
 from collections import namedtuple
 from pathlib import Path
 
@@ -76,6 +77,13 @@ def parse_tools(value, warnings, label):
     for raw in frontmatter.as_list(value):
         if raw.strip() == "*" or raw.strip().lower() in ("all",):
             return ("*",)
+        if raw.strip().lower().startswith("mcp__"):          # an MCP tool (or `mcp__server`, `mcp__server__*`): only if named here
+            if re.fullmatch(r"mcp__[A-Za-z0-9_*-]+", raw.strip()):
+                if raw.strip() not in out:
+                    out.append(raw.strip())
+            else:
+                _warn_once(warnings, f"{label}: '{raw}' is not a valid MCP tool name; ignored.")
+            continue
         name = permissions.ALIASES.get(raw.strip().lower(), raw.strip().lower())
         if name in NEVER:
             _warn_once(warnings, f"{label}: a subagent can't have the tool '{raw}'; ignored.")

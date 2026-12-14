@@ -351,6 +351,8 @@ def output_limit(name):
     """Web results are clipped by the tool itself (so the end marker of an untrusted block survives), not by the generic limit."""
     if name == "skill":
         return 130_000            # a skill body may be up to 100 KB; it must not be cut in the middle
+    if name.startswith("mcp__"):
+        return 32_000             # mcp.py clips to 30,000 itself, so the end marker of the data block survives
     return web.MAX_CHARS + 2_000 if name in WEB_TOOLS else MAX_TOOL_OUTPUT
 
 

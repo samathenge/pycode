@@ -17,7 +17,7 @@ from collections import Counter
 from rich.markup import escape
 
 from . import agents as agents_mod
-from . import memory, settings, ui
+from . import memory, permissions, settings, ui
 from . import skills as skills_mod
 from . import tools as T
 from .agent import Agent
@@ -77,14 +77,29 @@ class SubAgent(Agent):
         declared = set(T.TOOLS) if "*" in self.defn.tools else set(self.defn.tools)
         return (base & declared) - agents_mod.NEVER
 
+    @property
+    def mcp(self):
+        return self.parent.mcp
+
+    def mcp_names(self):
+        """MCP tools this agent may use: only those its own `tools` list names (`*` does not include them); none in plan mode."""
+        m = self.parent.mcp
+        pats = [t for t in self.defn.tools if t.startswith("mcp__")]
+        if m is None or not pats or self.mode == "plan":
+            return set()
+        return {n for n in m.names() if any(permissions._tool_matches(p, n) for p in pats)}
+
     def _tool_schemas(self):
-        return [] if self._no_tools else T.schemas(self.allowed_tools())
+        if self._no_tools:
+            return []
+        out = T.schemas(self.allowed_tools())
+        return out + (self.parent.mcp.schemas(self.mcp_names()) if self.mcp_names() else [])
 
     def _tool_names(self):
-        return sorted(self.allowed_tools())
+        return sorted(self.allowed_tools() | self.mcp_names())
 
     def _system_prompt(self):
-        footer = FOOTER.format(root=self.ws.root, tools=", ".join(sorted(self.allowed_tools())) or "none", steps=self.defn.max_steps)
+        footer = FOOTER.format(root=self.ws.root, tools=", ".join(sorted(self.allowed_tools() | self.mcp_names())) or "none", steps=self.defn.max_steps)
         extra = skills_mod.prompt_section(self.ws.root) if "skill" in self.allowed_tools() else ""
         return (self.defn.prompt or agents_mod.GENERAL_PROMPT) + footer + extra + memory.system_prompt_sections(self.ws)
 
@@ -95,7 +110,7 @@ class SubAgent(Agent):
         name = call.get("name", "")
         if name in agents_mod.NEVER:
             return f"Error: {name} is not available to a subagent (it can't start subagents, change modes or edit the main to-do list)."
-        if name in T.TOOLS and name not in self.allowed_tools():
+        if (name in T.TOOLS and name not in self.allowed_tools()) or (name.startswith("mcp__") and name not in self.mcp_names()):
             return f"Error: {name} is not available to this agent in the current mode. Tools you have: {', '.join(self._tool_names()) or 'none'}."
         self.tool_counts[name] += 1
         return super().exec_tool(call)

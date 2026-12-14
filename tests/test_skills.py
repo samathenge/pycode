@@ -737,4 +737,4 @@ def test_bundled_skills_are_in_a_built_wheel(tmp_path):
 
 def test_version_is_bumped():
     import pycode
-    assert pycode.__version__ == "0.4.0b6"
+    assert pycode.__version__ == "0.4.0b7"

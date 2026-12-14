@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import config, gitinfo, hooks, sessions, ui
+from . import config, gitinfo, hooks, mcp, sessions, ui
 from .agent import Agent
 from .permissions import PermissionManager
 from .providers import PROVIDERS, is_local_url, pick_provider, prompt_custom, resolve
@@ -33,6 +33,7 @@ def build_parser():
     grp.add_argument("--resume", nargs="?", const="", metavar="ID", help="pick a saved conversation for this folder to continue (or give its id)")
     ap.add_argument("--no-session", action="store_true", help="don't save this conversation to disk (also: \"save_sessions\": false in config.json)")
     ap.add_argument("--allow-outside", action="store_true", help="let tools touch files outside the project dir")
+    ap.add_argument("--no-mcp", action="store_true", help="don't review or start any MCP servers (also: \"mcp\": false in config.json)")
     ap.add_argument("--allow-local-web", action="store_true", help="let web_fetch reach localhost and private-network addresses (link-local and cloud metadata stay blocked)")
     return ap
 
@@ -116,6 +117,8 @@ def _main(argv=None):
             repl(agent, intro)
     finally:
         hooks.fire_session(agent, "SessionEnd", "exit")
+        if agent.mcp is not None:
+            agent.mcp.shutdown()
 
 
 def startup_notes(agent, args):
@@ -123,7 +126,16 @@ def startup_notes(agent, args):
     agent.hooks = hooks.HookManager(agent)
     interactive = sys.stdin.isatty() and not args.prompt
     agent.can_ask = interactive
-    lines = list(agent.perms.settings.warnings) + agent.hooks.load(interactive=interactive)
+    agent.mcp_enabled = not getattr(args, "no_mcp", False) and config.load_config().get("mcp", True) is not False
+    lines = list(agent.perms.settings.warnings) + agent.hooks.load(interactive=interactive)      # the trust prompt (hooks, rules, MCP servers)
+    agent.mcp = mcp.McpManager(agent.ws.root, enabled=agent.mcp_enabled)
+    mcp_lines = agent.mcp.load()                 # always read, so /mcp can list servers as "disabled"
+    if agent.mcp_enabled:
+        lines += mcp_lines
+        agent.mcp.start()                       # background threads: a slow server never delays the prompt
+        if args.prompt:                         # -p has no later prompt: give the servers a moment so the one turn can use them
+            agent.mcp.wait(mcp.START_TIMEOUT + 2)
+            lines += agent.mcp.take_news()
     for line in lines:
         ui.console.print(line, style="dim", markup=False, highlight=False)
 

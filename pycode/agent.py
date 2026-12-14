@@ -37,7 +37,7 @@ def steps_summary(steps):
     for n in steps:
         if n == "todo_write":
             continue
-        one, many = _STEP_WORDS.get(n, (n, n))
+        one, many = _STEP_WORDS.get(n, ("MCP call", "MCP calls") if n.startswith("mcp__") else (n, n))
         counts[(one, many)] = counts.get((one, many), 0) + 1
     parts = [f"{c} {one if c == 1 else many}" for (one, many), c in counts.items()]
     return "Done: " + (", ".join(parts) if parts else "no tools used") + "."
@@ -116,6 +116,8 @@ class Agent:
     actor = None             # e.g. "subagent 'explore'"; approval prompts name it
     stream_output = True     # False for subagents: their text isn't streamed to the terminal
     can_ask = True           # False for -p / no terminal: confirmations that must be asked (project agent files) are declined
+    mcp = None               # an mcp.McpManager once the CLI has started the MCP servers (see mcp.py)
+    mcp_enabled = True       # False with --no-mcp or "mcp": false: no MCP servers are reviewed or started
 
     def __init__(self, provider, model, base_url, api_key, ws, perms, mode="ask", window=100_000,
                  debug=False, block_shell_delete=True):
@@ -193,7 +195,10 @@ class Agent:
 
     # -- model call ---------------------------------------------------------------------
     def _tool_schemas(self):
-        return T.schemas(T.PLAN_TOOLS if self.mode == "plan" else None)
+        out = T.schemas(T.PLAN_TOOLS if self.mode == "plan" else None)
+        if self.mcp is not None and self.mode != "plan":        # MCP tools are never offered in plan mode
+            out = out + self.mcp.schemas()
+        return out
 
     def chat_once(self):
         """One streamed model call. Returns (text, tool_calls)."""
@@ -274,13 +279,17 @@ class Agent:
                            "ask the user what they'd prefer.")
         forced = decision == "prompt" or (hook_decision == "ask" and decision != "prompt")
         if not forced:
-            if decision == "allow" or hook_decision == "allow" or self.mode == "auto" or name not in T.NEEDS_APPROVAL:
+            needs = name in T.NEEDS_APPROVAL or name.startswith("mcp__")        # MCP tools always need approval, like bash
+            if decision == "allow" or hook_decision == "allow" or self.mode == "auto" or not needs:
                 return True, ""
             if self.mode == "edits" and name in ("write_file", "edit_file"):
                 return True, ""
         if self.actor:
             ui.console.print(f"[bold yellow]{escape(self.actor)} wants to run {escape(name)}[/]")
-        T.preview(self.ws, name, args)
+        if self.mcp is not None and self.mcp.owns(name):
+            self.mcp.preview(name, args)
+        else:
+            T.preview(self.ws, name, args)
         rule = None if forced else suggest(name, args)                       # for 'a' (this session)
         prule = None if forced else suggest(name, args, scope="project")     # for 'p' (saved); narrower for file edits
         if forced:
@@ -350,6 +359,9 @@ class Agent:
         def p(k):
             v = str(args.get(k, ""))
             return v if len(v) <= 50 else "..." + v[-47:]
+        if self.mcp is not None and self.mcp.owns(name):
+            server, tool = self.mcp.label(name)
+            return f"Using {server}: {tool}"          # never the arguments
         return {"read_file": f"Reading {p('path')}", "list_dir": f"Looking in {p('path') or '.'}", "glob": "Looking for files",
                 "grep": "Searching the project", "bash": "Running a command", "bash_output": "Checking a background job",
                 "bash_kill": "Stopping a background job", "write_file": f"Writing {p('path')}", "edit_file": f"Editing {p('path')}",
@@ -363,9 +375,15 @@ class Agent:
         from . import subagent
         return subagent.run_task(self, args)
 
+    def _invoke(self, name, args):
+        if self.mcp is not None and self.mcp.owns(name):
+            return self.mcp.call(name, args)
+        return (self._run_task(args) if name == "task" else self._run_skill(args) if name == "skill"
+                else T.TOOLS[name][0](self.ws, **args))
+
     def exec_tool(self, call):
         name = call["name"]
-        if name not in T.TOOLS:
+        if name not in T.TOOLS and not (self.mcp is not None and self.mcp.owns(name)):
             return f"Error: unknown tool '{name}'. Available: {', '.join(self._tool_names())}"
         try:
             args = json.loads(call["args"])
@@ -406,10 +424,9 @@ class Agent:
         try:
             if ui.quiet and name not in ("task", "skill"):       # these can print or ask: no spinner over them
                 with ui.console.status(f"[dim]{escape(self._activity(name, args))}...[/]"):
-                    result = T.TOOLS[name][0](self.ws, **args)
+                    result = self._invoke(name, args)
             else:
-                result = (self._run_task(args) if name == "task" else self._run_skill(args) if name == "skill"
-                          else T.TOOLS[name][0](self.ws, **args))
+                result = self._invoke(name, args)
         except ToolError as e:
             result = f"Error: {e}"
         except TypeError as e:

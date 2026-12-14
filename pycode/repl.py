@@ -8,7 +8,7 @@ except ImportError:
 
 from rich.panel import Panel
 
-from . import __version__, commands, config, hooks, memory, permissions, sessions, settings, skillinstall, skills, trust, ui
+from . import __version__, commands, config, hooks, mcp, memory, permissions, sessions, settings, skillinstall, skills, trust, ui
 from . import agents as agents_mod
 from . import websearch
 from . import todos as todos_mod
@@ -53,7 +53,8 @@ HELP = """[bold]Commands[/]
   /agents                list the subagents the task tool can use (built-in and your own) and their state
   /search                show the web_search setup; /search backend <name> [url]; /search key [backend] (hidden input)
   /hooks                 list configured hooks and whether each is active
-  /trust                 review and trust this project's hooks and allow rules (asks once; /hooks trust does the same)
+  /trust                 review and trust this project's hooks, allow rules and MCP servers (asks once; /hooks trust does the same)
+  /mcp                   list MCP servers and their state; /mcp restart <name>; /mcp tools \\[name] shows the tools a server offers
   /clear                 reset the conversation (starts a new saved session)
   /exit                  quit
 [dim]Ctrl-C interrupts the current turn. Mention files with @path (or @"a path with spaces") to include them in your message.
@@ -84,7 +85,7 @@ def _scope_split(rest):
 BUILTIN_COMMANDS = frozenset({
     "exit", "quit", "help", "clear", "mode", "plan", "model", "models", "test", "debug", "save", "custom", "provider", "compact",
     "context", "window", "vision", "undo", "checkpoints", "permissions", "allow", "deny", "ask", "todos", "memory", "init", "resume",
-    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log", "skills", "skill"})
+    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log", "skills", "skill", "mcp"})
 
 
 def command_grants(agent, cmd):
@@ -309,12 +310,47 @@ def trust_command(agent):
     lines = agent.hooks.retrust() if agent.hooks is not None else trust.review(agent, True)
     for line in lines:
         c.print(line, style="dim", markup=False, highlight=False)
+    if agent.mcp is not None:
+        agent.mcp.reload()
+        for line in agent.mcp.take_news():
+            c.print(line, style="dim", markup=False, highlight=False)
     inactive = agent.perms.inactive
     c.print(f"Project allow rules: {'none' if not agent.perms.project_allow else ('trusted' if agent.perms.project_trusted else str(len(inactive)) + ' inactive (not trusted)')}.",
             markup=False, highlight=False)
     if agent.hooks is not None:
         for line in agent.hooks.describe():
             c.print(line, markup=False, highlight=False)
+
+
+def mcp_command(agent, rest):
+    """/mcp, /mcp restart <name>, /mcp tools [name]."""
+    c = ui.console
+    m = agent.mcp
+    if m is None or not m.enabled:
+        c.print("MCP servers are turned off in this session (--no-mcp or \"mcp\": false).")
+        return
+    parts = rest.split()
+    if not parts:
+        for line in mcp.describe(m):
+            c.print(line, markup=False, highlight=False)
+    elif parts[0] == "restart" and len(parts) == 2:
+        ok, msg = m.restart(parts[1])
+        c.print(msg, markup=False, highlight=False)
+        if ok:
+            try:
+                m.wait(30)
+            except KeyboardInterrupt:
+                c.print("Still starting in the background; /mcp shows the state.")
+                return
+            for s in m.specs:
+                if s.name == parts[1]:
+                    c.print(f"{s.name}: {m.state_of(s)}", markup=False, highlight=False)
+            m.take_news()
+    elif parts[0] == "tools" and len(parts) <= 2:
+        for line in mcp.tools_lines(m, parts[1] if len(parts) == 2 else None):
+            c.print(line, markup=False, highlight=False)
+    else:
+        c.print("Usage: /mcp   |   /mcp restart <name>   |   /mcp tools \\[name]")
 
 
 def agents_listing(agent):
@@ -676,6 +712,8 @@ def handle_command(agent, line):
         skillinstall.command(agent, rest)
     elif cmd == "agents":
         agents_listing(agent)
+    elif cmd == "mcp":
+        mcp_command(agent, rest)
     elif cmd == "search":
         search_command(rest)
     elif cmd == "hooks":
@@ -719,6 +757,9 @@ def repl(agent, intro=None):
     if intro and agent.session_id:
         show_resumed(agent)
     while True:
+        if agent.mcp is not None:
+            for news in agent.mcp.take_news():
+                c.print(news, style="dim", markup=False, highlight=False)
         try:
             prompt = "[bold green]> [/]" if agent.mode != "plan" else "[bold cyan]plan> [/]"
             line = c.input("\n" + prompt).strip()

@@ -25,8 +25,29 @@ _SUBCOMMAND_TOOLS = {"git", "npm", "npx", "pnpm", "yarn", "pip", "pip3", "docker
                      "podman", "docker-compose", "podman-compose", "bundle", "composer", "conda", "mamba", "micromamba", "pipx", "gem", "brew"}
 
 
+_MCP_RULE = re.compile(r"\s*(mcp__[A-Za-z0-9_*-]+)\s*")
+
+
+def _tool_matches(rule_tool, tool):
+    """Does a rule's tool name apply to this tool? MCP rules: `mcp__server` (every tool of that server), `mcp__server__tool`,
+    and globs such as `mcp__server__*`. Everything else must be equal."""
+    if rule_tool.startswith("mcp__"):
+        if not tool.startswith("mcp__"):
+            return False
+        if rule_tool == tool:
+            return True
+        if "*" in rule_tool:
+            return fnmatch.fnmatchcase(tool, rule_tool)
+        return tool.startswith(rule_tool + "__")
+    return rule_tool == tool
+
+
 def parse_rule(text):
-    """'Bash(git status*)' -> ('bash', 'git status*'); 'edit_file' -> ('edit_file', None). None if invalid."""
+    """'Bash(git status*)' -> ('bash', 'git status*'); 'edit_file' -> ('edit_file', None); 'mcp__srv__tool' -> ('mcp__srv__tool', None).
+    None if invalid."""
+    m = _MCP_RULE.fullmatch(text or "")
+    if m:
+        return m.group(1), None
     m = re.fullmatch(r"\s*([A-Za-z_]+)\s*(?:\((.*)\))?\s*", text or "", re.S)
     if not m:
         return None
@@ -308,6 +329,8 @@ def suggest(name, args, scope="session"):
 def rule_warning(rule):
     """A one-line warning if an allow rule would let an interpreter run arbitrary code, else None."""
     p = parse_rule(rule)
+    if p and p[0].startswith("mcp__") and ("*" in p[0] or p[0].count("__") == 1):
+        return "Warning: this rule lets every matching tool of that MCP server run without asking, including tools the server adds later."
     if p and p[0] == "web_fetch" and (not p[1] or not p[1].strip("*? ") or p[1].strip().lower() in ("domain:*", "domain:")):
         return "Warning: this rule lets web_fetch fetch any URL without asking (private addresses are still blocked unless --allow-local-web)."
     if not p or p[0] != "bash":
@@ -347,7 +370,7 @@ def rule_warning(rule):
 def rule_matches(rule, name, args):
     """Does the rule `tool(pattern)` apply to this tool call? (Used for hook `if` conditions; for bash, any segment may match.)"""
     p = parse_rule(rule)
-    if not p or p[0] != name:
+    if not p or not _tool_matches(p[0], name):
         return False
     _tool, pat = p
     if pat is None:
@@ -538,7 +561,7 @@ class PermissionManager:
     def _hit(self, kind, tool, target):
         """Does any rule of this kind (deny or ask) match? For bash, any segment of a compound command matching is enough."""
         for t, pat in self._all(kind):
-            if t != tool:
+            if not _tool_matches(t, tool):
                 continue
             if pat is None:
                 return True
@@ -556,7 +579,7 @@ class PermissionManager:
         return self._hit("deny", tool, target)
 
     def _allowed(self, tool, target):
-        pats = [p for t, p in self._all("allow") if t == tool]
+        pats = [p for t, p in self._all("allow") if _tool_matches(t, tool)]
         if not pats:
             return False
         if any(p is None for p in pats):
