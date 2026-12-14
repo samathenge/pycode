@@ -292,7 +292,7 @@ def test_builtin_then_custom_command_win_over_a_skill_with_a_warning(agent, serv
 
 
 def test_skills_listing_shows_source_state_and_clips_description(agent, ws, capsys, monkeypatch):
-    monkeypatch.setenv("COLUMNS", "300")
+    monkeypatch.setenv("COLUMNS", "100")
     proj(ws, "longdesc", "---\ndescription: " + "z" * 200 + "\n---\nb")
     proj(ws, "gr", "---\ndescription: d\nallowed-tools: bash\n---\nb", where=".claude")
     proj(ws, "mo", "---\ndescription: d\ndisable-model-invocation: true\n---\nb")
@@ -300,10 +300,16 @@ def test_skills_listing_shows_source_state_and_clips_description(agent, ws, caps
     usr("docx")
     repl.handle_command(agent, "/skills")
     out = capsys.readouterr().out
-    assert "z" * 77 + "..." in out and "z" * 78 not in out
-    for needle in ("longdesc  [project; available]", "gr  [project (.claude); disabled by trust", "mo  [project; user-only]",
-                   "uo  [project; model-only]", "docx  [user; available]", "docx  [bundled; shadowed by another"):
-        assert needle in out, needle
+    assert "..." in out and "z" * 200 not in out
+    import re
+    def row(name):
+        return next(l for l in out.splitlines() if re.match(r"\s+" + name + r"\s{2,}", l))
+    assert "project" in row("longdesc") and "ready" in row("longdesc")
+    assert "(.claude)" in row("gr") and "needs approval" in row("gr")
+    assert "you only" in row("mo") and "model only" in row("uo")
+    assert any(re.match(r"\s+docx\s+user\s", l) for l in out.splitlines())
+    assert "Not used" in out and "built-in" in out
+    assert "needs approval: asks you before its first use" in out
 
 
 def test_skills_name_shows_full_details(agent, ws, capsys):
@@ -731,4 +737,4 @@ def test_bundled_skills_are_in_a_built_wheel(tmp_path):
 
 def test_version_is_bumped():
     import pycode
-    assert pycode.__version__ == "0.4.0b4"
+    assert pycode.__version__ == "0.4.0b6"

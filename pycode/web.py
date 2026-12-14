@@ -292,13 +292,13 @@ def _request_once(method, parts, host, port, ips, headers, body, deadline, max_b
             pass
 
 
-def request(method, url, headers=None, body=None, *, allow_local=False, max_bytes=MAX_BYTES):
+def request(method, url, headers=None, body=None, *, allow_local=False, max_bytes=MAX_BYTES, timeout=None):
     """One request with the safety checks, no redirects. Used by web_fetch and the search backends."""
     parts, host, port = parse_url(url)
     ips = check_host(host, port, allow_local)
     hdrs = {"User-Agent": USER_AGENT, "Accept": "*/*", "Accept-Encoding": "identity", "Connection": "close"}
     hdrs.update(headers or {})
-    resp = _request_once(method, parts, host, port, ips, hdrs, body, time.monotonic() + TIMEOUT, max_bytes)
+    resp = _request_once(method, parts, host, port, ips, hdrs, body, time.monotonic() + (timeout or TIMEOUT), max_bytes)
     return resp._replace(body=_decode_content(resp.body, resp.headers.get("content-encoding")))
 
 

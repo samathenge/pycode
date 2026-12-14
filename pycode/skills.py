@@ -13,10 +13,11 @@ you can run it, with /name; the model is not told about it), user-invocable: fal
 mode, argument-hint, arguments (names for $name placeholders, matched to the typed arguments by position).
 
 Progressive loading: the system prompt lists only name + description; the `skill` tool (or /name) loads the body.
-A *project* skill that grants anything (allowed-tools, mode) or points the model at scripts/templates in its folder asks for
+A *project* or *third-party* (installed with /skill install, see MARKER) skill that grants anything (allowed-tools, mode) or points the model at scripts/templates in its folder asks for
 confirmation before its first load (see authorize). A skill body can never change permissions, trust, hooks or settings by itself.
 """
 import hashlib
+import json
 import os
 import re
 import stat
@@ -42,6 +43,7 @@ _SKIP_DIRS = frozenset({"__pycache__", ".git", ".hg", ".svn", "node_modules"})
 _WARNED = set()
 
 BUNDLED_DIR = Path(__file__).resolve().parent / "bundled_skills"
+MARKER = ".pycode-install.json"     # written by /skill install; its presence makes a skill "third-party" (see is_third_party)
 
 Skill = namedtuple("Skill", "name description when_to_use model_invocable user_invocable allowed_rules mode argument_hint "
                             "arguments body label folder path scope origin")
@@ -234,6 +236,8 @@ def supporting_files(skill):
             p = Path(dirpath) / f
             if p == Path(skill.path) or _is_link(p) or not _inside(p, folder):
                 continue
+            if f == MARKER and Path(dirpath) == folder:      # the install record is not part of the skill's content
+                continue
             try:
                 size = p.stat().st_size
             except OSError:
@@ -291,8 +295,42 @@ def grants(skill, files):
     return out
 
 
+def read_install_record(folder):
+    """The dict in <folder>/.pycode-install.json, or None (no marker, a link, unreadable or not a JSON object)."""
+    p = Path(folder) / MARKER
+    try:
+        if _is_link(p) or not p.is_file() or p.stat().st_size > 20_000:
+            return None
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def is_third_party(skill):
+    """Installed from somewhere else by /skill install (the folder has the install marker). Treated like a project skill."""
+    return skill.scope in ("user", "project") and (Path(skill.folder) / MARKER).is_file() and not _is_link(Path(skill.folder) / MARKER)
+
+
+def _asks_first(skill):
+    """Does this skill's first load need the user's confirmation when it has grants?"""
+    return skill.scope == "project" or is_third_party(skill)
+
+
+def origin_text(skill):
+    """'installed from owner/repo@abc1234' for a skill installed with /skill install, else ''."""
+    rec = read_install_record(skill.folder)
+    if not rec:
+        return ""
+    repo, commit, ref = str(rec.get("repo") or ""), str(rec.get("commit") or ""), str(rec.get("ref") or "")
+    if not repo:
+        return "installed from a local folder: " + str(rec.get("source") or "?")
+    at = commit[:7] if commit and commit != "unknown" else (ref or "unknown")
+    return f"installed from {repo}@{at}"
+
+
 def needs_trust(skill):
-    if skill.scope != "project":
+    if not _asks_first(skill):
         return False
     files, _ = supporting_files(skill)
     return bool(grants(skill, files))
@@ -322,7 +360,7 @@ def state_of(root, skill):
 def authorize(agent, skill):
     """Confirm a project skill's first load. Returns (ok, reason). y = once, a = always for this exact content (SKILL.md plus the
     supporting files), anything else or end of input = no. -p / no terminal = no. The prompt is shown in quiet mode too."""
-    if skill.scope != "project":
+    if not _asks_first(skill):
         return True, ""
     root = agent.ws.root
     files, truncated = supporting_files(skill)
@@ -338,7 +376,11 @@ def authorize(agent, skill):
         c.print(f"Skill '{skill.name}' ({skill.label}) needs your confirmation and pycode can't ask here; not loaded.",
                 style="dim", markup=False, highlight=False)
         return False, "this skill was not approved by the user (pycode could not ask), so it was not loaded"
-    c.print(f"[bold yellow]Skill '{escape(skill.name)}'[/] comes from this project ({escape(skill.label)}), which may not be yours.")
+    if skill.scope == "project":
+        c.print(f"[bold yellow]Skill '{escape(skill.name)}'[/] comes from this project ({escape(skill.label)}), which may not be yours.")
+    else:
+        c.print(f"[bold yellow]Skill '{escape(skill.name)}'[/] ({escape(skill.label)}) was downloaded by /skill install "
+                f"({escape(origin_text(skill) or 'third-party')}); it is not your own.")
     c.print(f"Folder: {escape(str(skill.folder))}", highlight=False)
     c.print("Loading it would:")
     for line in g:

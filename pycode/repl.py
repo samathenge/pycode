@@ -8,7 +8,7 @@ except ImportError:
 
 from rich.panel import Panel
 
-from . import __version__, commands, config, hooks, memory, permissions, sessions, settings, skills, trust, ui
+from . import __version__, commands, config, hooks, memory, permissions, sessions, settings, skillinstall, skills, trust, ui
 from . import agents as agents_mod
 from . import websearch
 from . import todos as todos_mod
@@ -48,6 +48,8 @@ HELP = """[bold]Commands[/]
   /sessions              list this folder's saved conversations; /sessions clear moves them to the Trash
   /commands              list your custom slash commands (markdown files in .pycode/commands)
   /skills \\[name]       list skills (folders with a SKILL.md) and their state; /skills <name> shows one in full; /<name> \\[args] runs a skill
+  /skill install <source>  install a skill from GitHub (owner/repo, owner/repo/path, a github.com URL) or a local folder; asks first
+  /skill update <name>   look for a newer version of an installed skill (never automatic); /skill remove <name> moves it to the Trash
   /agents                list the subagents the task tool can use (built-in and your own) and their state
   /search                show the web_search setup; /search backend <name> [url]; /search key [backend] (hidden input)
   /hooks                 list configured hooks and whether each is active
@@ -82,7 +84,7 @@ def _scope_split(rest):
 BUILTIN_COMMANDS = frozenset({
     "exit", "quit", "help", "clear", "mode", "plan", "model", "models", "test", "debug", "save", "custom", "provider", "compact",
     "context", "window", "vision", "undo", "checkpoints", "permissions", "allow", "deny", "ask", "todos", "memory", "init", "resume",
-    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log", "skills"})
+    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log", "skills", "skill"})
 
 
 def command_grants(agent, cmd):
@@ -187,6 +189,56 @@ def run_skill_command(agent, skill, argtext):
             agent.mode = before
 
 
+_SKILL_STATUS = (("available", "ready"), ("model-only", "model only"), ("user-only", "you only"),
+                 ("disabled by trust", "needs approval"), ("unavailable", "unavailable"))
+_SKILL_STATUS_HELP = {"needs approval": "asks you before its first use", "model only": "the model uses it by itself; there is no /name for it",
+                      "you only": "run it yourself with /name; the model does not pick it", "unavailable": "neither you nor the model can run it"}
+
+
+def _skill_status(root, s):
+    state = skills.state_of(root, s)
+    return next((word for key, word in _SKILL_STATUS if state.startswith(key)), state)
+
+
+def _skill_source(s):
+    word = {"bundled": "built-in", "user": "user", "project": "project"}[s.scope]
+    return word + (" (.claude)" if s.origin == "claude" else "")
+
+
+def _print_skill_table(c, root, found, shadowed):
+    """/skills: one line per skill (name, where it comes from, whether it is ready, what it does), then what is not used and why."""
+    rows = [(s, _skill_status(root, s)) for s in sorted(found.values(), key=lambda x: x.name.casefold())]
+    name_w = min(max(len(s.name) for s, _ in rows), 24)
+    src_w = max(len(_skill_source(s)) for s, _ in rows)
+    st_w = max(len(st) for _, st in rows)
+    desc_w = max(c.width - (name_w + src_w + st_w + 8), 30)
+
+    def clip(text, width):
+        text = " ".join(str(text).split())
+        return text if len(text) <= width else text[:max(width - 3, 1)] + "..."
+    pr = lambda text, **kw: c.print(text, markup=False, highlight=False, **kw)          # noqa: E731
+    pr(f"Skills ({len(rows)}). Run one with /<name>, or see details with /skills <name>.")
+    pr("")
+    for s, st in rows:
+        desc = s.description or (s.when_to_use or "(no description)")
+        pr(f"  {clip(s.name, name_w):<{name_w}}  {_skill_source(s):<{src_w}}  {st:<{st_w}}  {clip(desc, desc_w)}")
+        origin = skills.origin_text(s)
+        if origin:
+            pr(f"  {'':<{name_w}}  {'':<{src_w}}  {'':<{st_w}}  {clip(origin, desc_w)}", style="dim")
+    notes = sorted({st for _, st in rows if st in _SKILL_STATUS_HELP})
+    if notes:
+        pr("")
+        for st in notes:
+            pr(f"  {st}: {_SKILL_STATUS_HELP[st]}", style="dim")
+    if shadowed:
+        pr("")
+        pr("Not used, because another skill has the same name (project beats user, which beats built-in):")
+        for s in shadowed:
+            winner = found.get(s.name.casefold())
+            by = f"; the one used is {_skill_source(winner)}" if winner else ""
+            pr(f"  {clip(s.name, name_w):<{name_w}}  {_skill_source(s)} ({s.label}){by}", style="dim")
+
+
 def skills_listing(agent, rest):
     c = ui.console
     root = agent.ws.root
@@ -200,6 +252,8 @@ def skills_listing(agent, rest):
         c.print(f"{s.name}  [{skills.source_label(s)}; {skills.state_of(root, s)}]", markup=False, highlight=False)
         c.print(f"Description: {s.description or '(none)'}" + (f"\nWhen to use: {s.when_to_use}" if s.when_to_use else ""), markup=False, highlight=False)
         c.print(f"Folder: {s.folder}", markup=False, highlight=False)
+        if skills.origin_text(s):
+            c.print(f"Origin: {skills.origin_text(s)}", markup=False, highlight=False)
         extra = []
         if s.allowed_rules:
             extra.append("allowed-tools: " + ", ".join(s.allowed_rules))
@@ -213,11 +267,9 @@ def skills_listing(agent, rest):
     else:
         if not found:
             c.print("No skills. Put a folder with a SKILL.md in .pycode/skills/<name>/ (this project) or ~/.pycode/skills/<name>/ (all projects).")
-        for s in sorted(found.values(), key=lambda x: x.name.casefold()):
-            d = s.description if len(s.description) <= 80 else s.description[:77] + "..."
-            c.print(f"{s.name}  [{skills.source_label(s)}; {skills.state_of(root, s)}]  {d}", markup=False, highlight=False)
-        for s in shadowed:
-            c.print(f"{s.name}  [{skills.source_label(s)}; shadowed by another skill with the same name]  {s.label}", markup=False, highlight=False)
+        else:
+            _print_skill_table(c, root, found, shadowed)
+        warnings = [w for w in warnings if "(higher precedence)" not in w]          # the "not used" section says this already
     for w in warnings:
         c.print(w, style="dim", markup=False, highlight=False)
 
@@ -620,6 +672,8 @@ def handle_command(agent, line):
         commands_listing(agent)
     elif cmd == "skills":
         skills_listing(agent, rest)
+    elif cmd == "skill":
+        skillinstall.command(agent, rest)
     elif cmd == "agents":
         agents_listing(agent)
     elif cmd == "search":

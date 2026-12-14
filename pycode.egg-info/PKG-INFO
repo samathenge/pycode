@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pycode
-Version: 0.4.0b4
+Version: 0.4.0b6
 Summary: A Claude Code-style terminal coding agent for any OpenAI-compatible API or local model
 License: MIT
 Requires-Python: >=3.9
@@ -481,3 +481,28 @@ Nothing is hidden from you afterwards: every tool call and result is part of the
 (unless you use `--no-session`). `/log` lists what ran, newest last; `/log 7` shows action 7 in full (the command and its
 output). Resume a session with `--continue` and `/log` works on it too. The model can also answer "what did you do?" from the
 same history.
+
+### Installing skills: `/skill install`, `/skill update`, `/skill remove`
+
+```
+/skill install <source> [--project] [--name <name>] [--ref <branch|tag|sha>] [--force]
+/skill update <name>
+/skill remove <name>
+```
+
+`<source>` is `owner/repo`, `owner/repo/path/to/skill-folder`, `https://github.com/owner/repo`, `https://github.com/owner/repo/tree/<ref>/path/to/folder`, or a **local folder** (`./my-skill`, `C:\skills\my-skill`, `~/skills/x`; local paths must start with `./`, `../`, `/`, `~` or a drive letter). Other hosts are refused. Skills go to `~/.pycode/skills/<name>/`, or `<project>/.pycode/skills/<name>/` with `--project`. If a repository holds several skills, pycode lists them and you pick a number, several numbers, or `all`.
+
+**Safety rules**
+- Nothing that is downloaded is ever run, imported or evaluated. Installing only downloads, inspects and copies files.
+- You confirm every install and update after seeing what is in it. There is no `--yes` and no setting that skips it; it also asks in `/auto` quiet mode. With `-p`, without a terminal or at end of input the answer is no, and nothing is left behind.
+- Updates are never automatic: no background checks, nothing on start. Only the commands you type run, and no tool the model can call can install, update or remove.
+- Only `api.github.com` and `codeload.github.com` are contacted, with certificate checks on. Archives are checked before anything is extracted: unsafe names (`..`, absolute paths, drive letters, backslashes, NTFS streams, Windows device names, over-long paths), symlinks, case-only duplicates and zip bombs are refused. Limits: 20 MB download, 5 MB per file, 15 MB per skill, at most 100 files besides `SKILL.md`, at most 4 folders deep.
+- Deletes go to the Recycle Bin / Trash.
+
+**The review screen** shows the source (repo, ref, commit), where it will be installed, the description, the **grants** (`allowed-tools`, `mode`, files the text points at) highlighted, total size, every file with its size, any code or executables (`.py .ps1 .bat .sh .js .exe` ...), and the first 40 lines of `SKILL.md`, then asks `Install this skill? [y/N]`.
+
+**Third-party trust.** An installed skill carries a `.pycode-install.json` record (source, ref, commit, time, digest). Such a skill is treated like a project skill even in your user folder: if it has grants or its text points at files in its folder, pycode asks before its first load and again whenever a file changes. If you confirmed the review of a skill with grants, that is recorded for the current project, so you are not asked twice. A skill with only `SKILL.md` and no grants loads without asking. `/skills` shows `installed from owner/repo@<sha>`.
+
+**Update and remove.** `/skill update <name>` fetches the recorded source and ref again; if nothing changed it says so, otherwise it shows added, removed and changed files, the `SKILL.md` diff and any new or changed grants, then asks `Apply this update? [y/N]`. The old folder goes to the Trash. `/skill remove <name>` asks, then moves the folder to the Trash; it only touches `~/.pycode/skills` and `<project>/.pycode/skills`, never bundled skills or `.claude/` folders (those belong to Claude Code).
+
+**Private repositories and rate limits.** Set the `GITHUB_TOKEN` environment variable to a personal access token. It is sent only to the two GitHub hosts and is never printed or stored. Without it, GitHub's anonymous rate limit applies. TLS problems: see "TLS / certificate problems".
