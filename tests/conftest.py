@@ -21,6 +21,7 @@ def isolated_home(tmp_path, monkeypatch):
     commands._WARNED.clear()
     agents._WARNED.clear()
     ui.quiet = False
+    monkeypatch.setenv("PYCODE_PLAIN_INPUT", "1")      # the pexpect smoke tests drive the plain prompt; test_inputline.py opts in
     return home
 
 

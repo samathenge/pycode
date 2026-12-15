@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import config, gitinfo, hooks, mcp, sessions, ui
+from . import config, gitinfo, hooks, mcp, providers, render, sessions, ui
 from .agent import Agent
 from .permissions import PermissionManager
 from .providers import PROVIDERS, is_local_url, pick_provider, prompt_custom, resolve
@@ -17,6 +17,7 @@ LOCAL_PROVIDERS = ("ollama", "lmstudio")
 def build_parser():
     ap = argparse.ArgumentParser(prog="pycode", description="Claude Code-style coding agent for any OpenAI-compatible API or local model")
     ap.add_argument("-p", "--prompt", help="run one prompt non-interactively and exit")
+    ap.add_argument("--output-format", choices=["text", "json", "stream-json"], help="with -p: text (default), json (one object on stdout) or stream-json (one JSON object per line)")
     ap.add_argument("--provider", help=f"one of: {', '.join(PROVIDERS)}, or 'custom' (with --base-url, or entered interactively)")
     ap.add_argument("--debug", action="store_true", help="print every HTTP request and response (secrets redacted)")
     ap.add_argument("--choose", action="store_true", help="show the provider menu even if a default provider is saved")
@@ -57,9 +58,50 @@ def main(argv=None):
         sys.exit(130)
 
 
+def live_output(line):
+    """A line of shell output, shown dim as it arrives (the command's text is untrusted: control characters are dropped)."""
+    if ui.quiet:
+        return
+    ui.console.print(ui.sanitize(line.rstrip("\n")), markup=False, highlight=False, style="dim")
+
+
 def _main(argv=None):
     cfg = config.load_config()
-    args = build_parser().parse_args(argv)
+    ap = build_parser()
+    args = ap.parse_args(argv)
+    if args.output_format and not args.prompt:
+        ap.error("--output-format only works with -p/--prompt, for example: pycode -p \"your prompt\" --output-format json")
+    if (args.output_format or "text") == "text":
+        return _run(args, cfg, None, {})
+    return _run_json(args, cfg, args.output_format)
+
+
+def _run_json(args, cfg, fmt):
+    """-p with --output-format json|stream-json: stdout carries only JSON; banners and tool lines go to stderr; nothing prompts."""
+    from rich.console import Console
+    out = render.JsonOut(fmt)
+    ui.console = Console(stderr=True)
+    providers.prompt_for_key = lambda provider: None        # never ask for a key
+    holder, error = {}, None
+    try:
+        _run(args, cfg, out, holder)
+    except SystemExit as e:
+        error = e.code if isinstance(e.code, str) else f"exited with code {e.code}"
+    except Exception as e:
+        from .diagnostics import describe_error
+        error = describe_error(e)
+    secrets = render.collect_secrets(args, cfg, holder.get("key"))
+    if error is not None:
+        error = render.short_error(error, secrets)
+    agent = holder.get("agent")
+    obj = out.result(agent, error)
+    if obj["error"]:
+        obj["error"] = render.short_error(obj["error"], secrets)
+    out.final(obj)
+    sys.exit(1 if obj["is_error"] else 0)
+
+
+def _run(args, cfg, out, holder):
     if args.dir:
         os.chdir(args.dir)
 
@@ -85,19 +127,22 @@ def _main(argv=None):
         if via_menu or not (args.base_url or saved.get("base_url")):
             args.base_url, args.api_key, args.model = prompt_custom(args.model, args.api_key)
     base_url, key, model = resolve(provider, cfg, args, ask_key=args.ask_key)
+    holder["key"] = key
 
-    def live(line):
-        if ui.quiet:
-            return
-        ui.console.print(line.rstrip("\n"), markup=False, highlight=False, style="dim")
-
-    ws = Workspace(os.getcwd(), allow_outside=args.allow_outside, shell=args.shell or cfg.get("shell", "auto"), on_output=live)
+    ws = Workspace(os.getcwd(), allow_outside=args.allow_outside, shell=args.shell or cfg.get("shell", "auto"), on_output=live_output)
     ws.allow_local_web = args.allow_local_web
     perms = PermissionManager(ws.root)
     mode = args.mode or cfg.get("mode", "ask")
     agent = Agent(provider, model, base_url, key, ws, perms, mode=mode,
                   window=default_window(cfg, provider, base_url, args), debug=args.debug,
                   block_shell_delete=not cfg.get("allow_shell_delete", False))
+    holder["agent"] = agent
+    agent.apply_output_config(cfg)
+    if out is not None:
+        agent.stream_output = False         # the reply goes to JSON, not to the screen
+        agent.no_prompt = True
+        agent.markdown = agent.spinner = agent.usage_line = False
+        agent.events = out.on_event
     agent.vision = bool(cfg.get("providers", {}).get(provider, {}).get("vision"))
     agent.sessions = sessions.SessionStore(ws.root)
     agent.save_sessions = not args.no_session and cfg.get("save_sessions", True) is not False

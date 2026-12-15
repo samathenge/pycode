@@ -9,7 +9,7 @@ description = "A Claude Code-style terminal coding agent for any OpenAI-compatib
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-dependencies = ["openai>=1.40", "rich>=13.0", "send2trash>=1.8", "httpx>=0.24"]
+dependencies = ["openai>=1.40", "rich>=13.0", "send2trash>=1.8", "httpx>=0.24", "prompt_toolkit>=3.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "pexpect>=4.8"]

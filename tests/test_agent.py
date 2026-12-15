@@ -154,14 +154,14 @@ def test_auto_compaction_summarizes(agent, server):
 
 
 def test_compaction_falls_back_when_summary_fails(agent, server):
-    agent.window = 4000       # comfortably above the fixed overhead (system prompt + tool schemas), which grows with features
+    agent.window = 6000       # comfortably above the fixed overhead (system prompt + tool schemas), which grows with features
     for i in range(14):
         agent.messages.append({"role": "user", "content": "q" * 800})
         agent.messages.append({"role": "assistant", "content": "a" * 800})
     server.script = [{"status": 400, "message": "nope"}, {"text": "done"}]
     agent.run_turn("next")
     assert agent.messages[-1]["content"] == "done"
-    assert agent.context_tokens() < 4000
+    assert agent.context_tokens() < 6000
 
 
 def test_context_overflow_error_triggers_compaction(agent, server):

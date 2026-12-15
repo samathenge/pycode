@@ -436,6 +436,75 @@ python -m pytest
 
 Tool calling is the weak spot for small models. Expect malformed calls or loops from ~7B models; prefer Qwen2.5-Coder 14B+/32B or Llama 3.1+ builds with tool support. Invalid tool JSON is returned to the model as an error so it can retry. For small context windows, set `/window` (e.g. 8000) so compaction kicks in early.
 
+## The input line
+
+The `>` prompt is a proper line editor (prompt_toolkit). It is used only when pycode runs in a terminal; with pipes, `-p` or CI the plain prompt is used. The approval and trust questions stay plain.
+
+| Keys | |
+|---|---|
+| Enter | send the prompt |
+| Alt+Enter, Ctrl+J | new line in the same prompt |
+| `\` at the end of a line, then Enter | continue on the next line (the backslash is dropped) |
+| Paste several lines | arrives as one prompt; it is not sent halfway |
+| Up / Down | earlier prompts (kept across sessions) |
+| Ctrl+R | search the history |
+| Tab | open the completion list (it never inserts anything by itself) |
+| Ctrl+C | clear the line; on an empty line press it again within 2 seconds (or Ctrl+D) to exit |
+
+Ctrl+C during a model turn still interrupts the turn, as before. Slash commands only work as a single line.
+
+**Completion.** `/` at the very start lists the built-in commands, your custom commands and the skills you can invoke, each with a one-line description (new files show up without a restart). `@` completes file and folder names relative to the project folder, one folder level at a time. It leaves out `node_modules`, `.git` and other skipped folders, honours `.gitignore` in a git project, and quotes names with spaces the way `@file` expects.
+
+**Status line.** One line under the prompt: mode, estimated context use (`ctx 12%`), model, MCP servers that are ready (`mcp 2`), and the folder with its git branch. Parts are dropped on narrow windows.
+
+**History.** Stored in `~/.pycode/history` (owner-only on Linux/macOS), at most 1,000 entries, no consecutive duplicates. A line is never stored, in the file or in memory, if it contains `--env`, `api_key`, `api-key`, `apikey`, `token`, `secret`, `password`, `authorization`, `Bearer `, or a key that looks like `sk-...`, `nvapi-...`, `ghp_...` or `github_pat_...`, or if it is a `/provider`, `/key`, `/search key` or `/mcp add` command. Nothing is written with `--no-session` or `"save_sessions": false`.
+
+**Turning things off** in `~/.pycode/config.json`:
+
+```json
+{ "history": false, "status_line": false }
+```
+
+`history: false` keeps the Up arrow working inside the session but writes no file. To force the plain prompt, set the environment variable `PYCODE_PLAIN_INPUT=1`. `NO_COLOR` is respected.
+
+## Output
+
+pycode keeps replies readable in a terminal and clean in scripts. Everything below only applies when stdout is a terminal; pipes, CI and `-p` without `--output-format` get today's plain text, with no escape codes.
+
+**Config keys** (`~/.pycode/config.json`, all optional):
+
+| Key | Default | Effect |
+|---|---|---|
+| `"markdown"` | `true` | `false` keeps replies as plain streamed text. When on, the reply streams as plain text and, once finished, is replaced by a Markdown rendering (headings, lists, tables, code blocks with syntax colours). A reply taller than the screen stays plain. Code blocks have no box or line numbers, so copying gives the exact text. |
+| `"spinner"` | `true` | A small `thinking… 3s` indicator while waiting for the first token and while a tool runs. It stops before any text or approval question. `/auto` keeps its own progress display. |
+| `"usage_line"` | `true` | One dim line after each turn: `in 12.3k · out 0.8k · ctx 41%`. If the server reports no usage the numbers are estimates marked `~`. |
+| `"pricing"` | none | Your own prices, for example `{"input_per_million": 3.0, "output_per_million": 15.0}`. Adds the cost of the turn and the session total to the usage line and to `/context`. pycode has no price table and never fetches prices. All zeros means off. |
+
+Model text is treated as untrusted: it is never read as Rich markup and terminal control characters (escape sequences, OSC titles and links) are removed before display. `NO_COLOR` is respected.
+
+**Interrupting:** press **Ctrl+C** during a turn. pycode stops streaming, stops any running command (the whole process tree), repairs the conversation so it stays valid, prints `Interrupted.` and returns to the prompt. `/undo` still reverts file edits made before the interrupt. (There is no Esc shortcut: reading keys while a turn runs would swallow what you type ahead and compete with approval prompts.)
+
+**Scripts and CI: `--output-format`** (with `-p` only; using it without `-p` exits with code 2):
+
+```
+pycode -p "summarise README.md" --output-format json
+```
+prints a single object on stdout and nothing else (banners and tool lines go to stderr):
+```
+{"result": "...", "session_id": "...", "model": "...", "turns": 2, "tool_calls": [{"name": "read_file", "ok": true}],
+ "usage": {"input_tokens": 1200, "output_tokens": 90}, "cost_usd": null, "is_error": false, "error": null}
+```
+```
+pycode -p "list the TODOs" --output-format stream-json
+```
+prints one JSON object per line, flushed as it happens: `{"type":"text","text":"..."}`, `{"type":"tool","name":"grep","ok":true}`, and finally `{"type":"result", ...}` with the same fields as above.
+
+`text` (the default) is the plain output as before. Permissions are unchanged: in `-p` anything that would ask is denied, and JSON modes never prompt. The JSON never contains tool arguments, file contents, keys or headers. `cost_usd` is `null` unless `pricing` is set. Exit codes: 0 ok, 1 the turn failed (`is_error` is `true`), 2 usage error.
+
+```
+pycode -p "is the build config valid?" --output-format json | jq -r .result
+```
+
 ## Hands-off mode: `/auto` and `/log`
 
 `/auto` turns on auto mode (no permission prompts) **and** quiet display: commands, their previews and their output are not
