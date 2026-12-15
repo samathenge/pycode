@@ -888,7 +888,7 @@ class McpManager:
 def describe(m):
     lines = []
     if not m.specs:
-        return ["No MCP servers configured. Add an \"mcpServers\" block to ~/.pycode/config.json or .pycode/settings.json (see the README)."]
+        return ["No MCP servers configured. Add one with /mcp add <name> -- <command> [args] (see /help and the README)."]
     for s in m.specs:
         lines.append(f"{s.name}  [{s.label}]  {m.state_of(s)}")
         c = m.conns.get(s.name)

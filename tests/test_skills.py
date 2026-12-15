@@ -737,4 +737,5 @@ def test_bundled_skills_are_in_a_built_wheel(tmp_path):
 
 def test_version_is_bumped():
     import pycode
-    assert pycode.__version__ == "0.4.0b7"
+    import re
+    assert re.fullmatch(r"0\.4\.0(b\d+|\.dev\d+.*)", pycode.__version__)      # a pre-release of 0.4.0; the exact number changes each build

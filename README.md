@@ -475,3 +475,28 @@ same history.
 **Update and remove.** `/skill update <name>` fetches the recorded source and ref again; if nothing changed it says so, otherwise it shows added, removed and changed files, the `SKILL.md` diff and any new or changed grants, then asks `Apply this update? [y/N]`. The old folder goes to the Trash. `/skill remove <name>` asks, then moves the folder to the Trash; it only touches `~/.pycode/skills` and `<project>/.pycode/skills`, never bundled skills or `.claude/` folders (those belong to Claude Code).
 
 **Private repositories and rate limits.** Set the `GITHUB_TOKEN` environment variable to a personal access token. It is sent only to the two GitHub hosts and is never printed or stored. Without it, GitHub's anonymous rate limit applies. TLS problems: see "TLS / certificate problems".
+
+## MCP servers
+
+MCP servers are separate programs that give the model extra tools (files, databases, issue trackers...). pycode starts them as
+child processes and talks to them over stdio. Only the "tools" part of MCP is supported; remote (HTTP) servers, resources and
+prompts are not (yet).
+
+**Add one.** `/mcp add files -- npx -y @modelcontextprotocol/server-filesystem .` shows the exact entry and asks `[y/N]` before it
+writes anything. Scopes: `--user` (default, `~/.pycode/config.json`, private to you, starts without a prompt), `--project`
+(`.pycode/settings.json`, may be committed) and `--local` (`.pycode/settings.local.json`, personal; add it to your `.gitignore`).
+Project and local entries never start until you trust them with `/trust`. `--env KEY=VALUE` sets a variable for the server; in a
+project or local file the value must be a reference such as `--env TOKEN='${TOKEN}'`, so a secret is never written into a file you
+might commit. `/mcp remove <name>` asks first and stops the server (add `--user`, `--project` or `--local` if the name is in more
+than one file). Entries in Claude Code's `.claude/` files are read but never edited by pycode.
+
+**Look at them.** `/mcp` lists every server and its state, `/mcp tools [name]` lists the tools, `/mcp restart <name>` restarts one,
+and `/mcp logs <name>` shows what the server wrote to stderr (never shown live).
+
+**Safety.** The trust prompt shows each server's full command line, folder, the names of the environment variables it sets, and any
+of *your* variables it copies with `${VAR}`. A server only gets a short list of harmless variables (PATH, TEMP, USERPROFILE...)
+plus its own `env`: your provider API key never reaches it. Every MCP tool call asks for approval (`/auto` skips asking, deny rules
+always apply); the server's own claim that a tool is read-only is ignored. Rules are `mcp__server` or `mcp__server__tool`. Whatever
+a server returns is labelled as data, never as instructions, and is stored in saved sessions like any other tool result. Servers
+are stopped, with their child processes, when pycode exits. `--no-mcp` (or `"mcp": false` in the config) turns it all off.
+

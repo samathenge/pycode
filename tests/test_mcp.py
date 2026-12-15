@@ -1274,3 +1274,195 @@ def test_results_do_not_change_trust_permissions_or_mode(agent, start, script, w
     before = (agent.mode, dict(agent.perms.session), config.load_config().get("trusted_projects"))
     call(agent, "mcp__s__garbage")
     assert (agent.mode, dict(agent.perms.session), config.load_config().get("trusted_projects")) == before
+
+
+# -- Part B: /mcp add, /mcp remove, /mcp logs -------------------------------------------------------------------------------------
+from pycode import mcpconfig, repl     # noqa: E402
+
+
+@pytest.fixture
+def cap(monkeypatch):
+    from rich.console import Console
+    con = Console(width=220, record=True, force_terminal=False)
+    monkeypatch.setattr(ui, "console", con)
+    return con
+
+
+def text(con):
+    return " ".join(con.export_text(clear=True).split())
+
+
+def test_split_words_keeps_windows_paths_and_quotes():
+    assert mcpconfig.split_words(r'files --env A=1 -- "C:\Program Files\node\node.exe" "x y" z') == \
+        ["files", "--env", "A=1", "--", r"C:\Program Files\node\node.exe", "x y", "z"]
+    with pytest.raises(mcpconfig.ConfigError):
+        mcpconfig.split_words('a "b')
+
+
+def test_parse_add_errors_and_defaults():
+    assert mcpconfig.parse_add("f -- npx -y pkg .") == ("f", "user", {}, ["npx", "-y", "pkg", "."])
+    for bad in ("f npx", "f --", "-- npx", "f g -- npx", "f --user --project -- x", "f --env KEY -- x", "f --bogus -- x"):
+        with pytest.raises(mcpconfig.ConfigError):
+            mcpconfig.parse_add(bad)
+
+
+def test_project_and_local_scope_refuse_secret_values_but_allow_references():
+    for scope in ("--project", "--local"):
+        with pytest.raises(mcpconfig.ConfigError) as e:
+            mcpconfig.parse_add(f"f {scope} --env TOKEN=abc123 -- x")
+        assert "abc123" not in str(e.value)
+        assert mcpconfig.parse_add(f"f {scope} --env TOKEN=${{TOKEN}} -- x")[2] == {"TOKEN": "${TOKEN}"}
+    assert mcpconfig.parse_add("f --env TOKEN=abc123 -- x")[2] == {"TOKEN": "abc123"}      # user scope: private file
+
+
+def test_make_entry_validates_like_the_loader():
+    assert mcpconfig.make_entry("ok", ["python", "s.py", "-v"], {"A": "1"}) == {"command": "python", "args": ["s.py", "-v"], "env": {"A": "1"}}
+    for name in ("bad name", "a__b", "x" * 41):
+        with pytest.raises(mcpconfig.ConfigError):
+            mcpconfig.make_entry(name, ["x"], {})
+
+
+def test_masked_hides_literal_env_values_only():
+    out = mcpconfig.masked({"command": "x", "env": {"A": "sekrit", "B": "${B}"}})
+    assert "sekrit" not in out and "${B}" in out and "***" in out
+
+
+def test_add_user_scope_writes_after_yes_and_starts_it(magent, ws, script, monkeypatch, cap):
+    agent = magent({})
+    answer(monkeypatch, "y")
+    repl.handle_command(agent, f'/mcp add newone --env SECRET=hunter2 -- "{sys.executable}" "{script}" good')
+    out = text(cap)
+    assert "hunter2" not in out and "***" in out and "Added newone" in out
+    data = config.load_config()
+    assert data["mcpServers"]["newone"]["command"] == sys.executable and data["mcpServers"]["newone"]["env"] == {"SECRET": "hunter2"}
+    assert agent.mcp.wait(20)
+    assert "ready" in agent.mcp.state_of(next(s for s in agent.mcp.specs if s.name == "newone"))
+
+
+def test_add_declined_or_eof_writes_nothing(magent, ws, script, monkeypatch, cap):
+    agent = magent({})
+    for reply in ("n", ""):
+        answer(monkeypatch, reply)
+        repl.handle_command(agent, f'/mcp add x -- "{sys.executable}" "{script}"')
+    assert not config.load_config().get("mcpServers") and "Nothing was written" in text(cap)
+
+    def boom(*a, **k):
+        raise EOFError
+    monkeypatch.setattr(ui.console, "input", boom)
+    repl.handle_command(agent, f'/mcp add x -- "{sys.executable}" "{script}"')
+    assert not config.load_config().get("mcpServers")
+
+
+def test_add_project_is_not_trusted_and_not_started(magent, ws, script, monkeypatch, cap):
+    agent = magent({})
+    answer(monkeypatch, "y")
+    repl.handle_command(agent, f'/mcp add proj --project -- "{sys.executable}" "{script}" good')
+    path = ws.root / ".pycode" / "settings.json"
+    assert json.loads(path.read_text())["mcpServers"]["proj"]["command"] == sys.executable
+    assert "/trust" in text(cap)
+    agent.mcp.reload()
+    spec = next(s for s in agent.mcp.specs if s.name == "proj")
+    assert agent.mcp.state_of(spec) == "not trusted" and "proj" not in agent.mcp.conns
+    assert not (ws.root / ".claude").exists()
+
+
+def test_add_local_scope_and_gitignore_note_once(magent, ws, script, monkeypatch, cap):
+    agent = magent({})
+    settings._WARNED.discard("mcp-local-gitignore")
+    answer(monkeypatch, "y", "y")
+    repl.handle_command(agent, f'/mcp add l1 --local -- "{sys.executable}" "{script}"')
+    repl.handle_command(agent, f'/mcp add l2 --local -- "{sys.executable}" "{script}"')
+    out = text(cap)
+    assert out.count("That file is personal") == 1
+    assert set(json.loads((ws.root / ".pycode" / "settings.local.json").read_text())["mcpServers"]) == {"l1", "l2"}
+
+
+def test_add_keeps_other_keys_and_refuses_duplicates(magent, ws, script, monkeypatch, cap):
+    agent = magent({"old": entry(script)})
+    cfg = config.load_config()
+    cfg["model"] = "keep-me"
+    config.write_config(cfg)
+    answer(monkeypatch, "y", "y")
+    repl.handle_command(agent, f'/mcp add fresh -- "{sys.executable}" "{script}"')
+    repl.handle_command(agent, f'/mcp add old -- "{sys.executable}" "{script}"')
+    data = config.load_config()
+    assert data["model"] == "keep-me" and set(data["mcpServers"]) == {"old", "fresh"}
+    assert "already exists" in text(cap)
+
+
+def test_add_bad_input_never_writes(magent, ws, monkeypatch, cap):
+    agent = magent({})
+    seen = answer(monkeypatch, "y")
+    for line in ("/mcp add", "/mcp add x", "/mcp add 'bad name' -- x", "/mcp add a__b -- x", "/mcp add p --project --env K=v -- x"):
+        repl.handle_command(agent, line)
+    assert not seen and not config.load_config().get("mcpServers") and "Can't add that" in text(cap)
+
+
+def test_add_works_even_when_mcp_is_disabled_and_never_starts(ws, agent, script, monkeypatch, cap):
+    agent.mcp = mcp.McpManager(ws.root, enabled=False)
+    answer(monkeypatch, "y")
+    repl.handle_command(agent, f'/mcp add x -- "{sys.executable}" "{script}"')
+    assert "x" in config.load_config()["mcpServers"] and not agent.mcp.conns
+
+
+def test_remove_from_user_file_and_stops_server(magent, ws, script, monkeypatch, cap):
+    agent = magent({"gone": entry(script), "stay": entry(script)})
+    pid = agent.mcp.conns["gone"].proc.pid
+    answer(monkeypatch, "y")
+    repl.handle_command(agent, "/mcp remove gone")
+    assert set(config.load_config()["mcpServers"]) == {"stay"}
+    assert gone(pid) and "gone" not in agent.mcp.conns
+
+
+def test_remove_last_server_removes_the_key_and_decline_keeps_it(magent, ws, script, monkeypatch, cap):
+    agent = magent({"only": entry(script)})
+    answer(monkeypatch, "n")
+    repl.handle_command(agent, "/mcp remove only")
+    assert "only" in config.load_config()["mcpServers"]
+    answer(monkeypatch, "y")
+    repl.handle_command(agent, "/mcp remove only")
+    assert not config.load_config().get("mcpServers")
+
+
+def test_remove_needs_a_scope_when_defined_twice_and_claude_files_are_never_edited(magent, ws, script, monkeypatch, cap):
+    agent = magent({"dup": entry(script)})
+    put(ws, ".pycode/settings.json", {"mcpServers": {"dup": entry(script)}})
+    put(ws, ".claude/settings.json", {"mcpServers": {"theirs": entry(script)}})
+    seen = answer(monkeypatch, "y")
+    repl.handle_command(agent, "/mcp remove dup")
+    assert not seen and "several files" in text(cap)
+    repl.handle_command(agent, "/mcp remove dup --project")
+    assert "dup" not in json.loads((ws.root / ".pycode" / "settings.json").read_text()).get("mcpServers", {})
+    before = (ws.root / ".claude" / "settings.json").read_text()
+    repl.handle_command(agent, "/mcp remove theirs")
+    assert "Claude Code file" in text(cap) and (ws.root / ".claude" / "settings.json").read_text() == before
+    repl.handle_command(agent, "/mcp remove nothing-here")
+    assert "No MCP server named" in text(cap)
+
+
+def test_remove_usage_errors(magent, ws, cap):
+    agent = magent({})
+    for line in ("/mcp remove", "/mcp remove a b", "/mcp remove a --user --project", "/mcp remove a --wat"):
+        repl.handle_command(agent, line)
+        assert "Usage: /mcp remove" in text(cap)
+
+
+def test_logs_shows_stderr_scrubbed_and_labelled(magent, ws, script, cap):
+    agent = magent({"bad": entry(script, mode="fail_start", env={"TOK": "sekrit-token-9"})})
+    agent.mcp.wait(20)
+    conn = agent.mcp.conns["bad"]
+    conn.stderr.append("boom with sekrit-token-9 inside")
+    repl.handle_command(agent, "/mcp logs bad")
+    out = text(cap)
+    assert "boom with" in out and "sekrit-token-9" not in out and "server's own words" in out
+    repl.handle_command(agent, "/mcp logs nope")
+    assert "No running or failed server" in text(cap)
+
+
+def test_mcp_usage_and_help_mention_the_new_commands(magent, cap):
+    agent = magent({})
+    repl.handle_command(agent, "/mcp bogus")
+    out = text(cap)
+    assert "/mcp add" in out and "/mcp remove" in out and "/mcp logs" in out
+    repl.handle_command(agent, "/help")
+    assert "/mcp add" in text(cap)

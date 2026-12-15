@@ -8,7 +8,7 @@ except ImportError:
 
 from rich.panel import Panel
 
-from . import __version__, commands, config, hooks, mcp, memory, permissions, sessions, settings, skillinstall, skills, trust, ui
+from . import __version__, commands, config, hooks, mcp, mcpconfig, memory, permissions, sessions, settings, skillinstall, skills, trust, ui
 from . import agents as agents_mod
 from . import websearch
 from . import todos as todos_mod
@@ -55,6 +55,7 @@ HELP = """[bold]Commands[/]
   /hooks                 list configured hooks and whether each is active
   /trust                 review and trust this project's hooks, allow rules and MCP servers (asks once; /hooks trust does the same)
   /mcp                   list MCP servers and their state; /mcp restart <name>; /mcp tools \\[name] shows the tools a server offers
+                         /mcp add <name> \\[--user|--project|--local] -- <command> \\[args]   add a server (asks before writing); /mcp remove <name>; /mcp logs <name>
   /clear                 reset the conversation (starts a new saved session)
   /exit                  quit
 [dim]Ctrl-C interrupts the current turn. Mention files with @path (or @"a path with spaces") to include them in your message.
@@ -322,10 +323,118 @@ def trust_command(agent):
             c.print(line, markup=False, highlight=False)
 
 
+def _ask_yes(prompt):
+    try:
+        return ui.console.input(prompt).strip().lower() in ("y", "yes")
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+def mcp_add(agent, rest):
+    c, m = ui.console, agent.mcp
+    try:
+        name, scope, env, argv = mcpconfig.parse_add(rest)
+        entry = mcpconfig.make_entry(name, argv, env)
+    except mcpconfig.ConfigError as e:
+        c.print(f"Can't add that: {e}", markup=False, highlight=False)
+        return
+    root = agent.ws.root
+    path = mcpconfig.target_path(scope, root)
+    c.print(f"Add MCP server {name!r} to {path} ({scope} scope)?", markup=False, highlight=False)
+    c.print(mcpconfig.masked(entry), markup=False, highlight=False)
+    note = mcpconfig.command_note(argv)
+    if note:
+        c.print(note, style="dim", markup=False, highlight=False)
+    if scope == "user":
+        c.print("It starts whenever pycode runs, with your permissions, and its tools go to the model. Nothing is trusted on its behalf.", style="dim")
+    else:
+        c.print("It will not start until you trust it (/trust).", style="dim")
+    if not _ask_yes("Write this entry? \\[y/N]: "):
+        c.print("Nothing was written.")
+        return
+    try:
+        written = mcpconfig.add(root, name, entry, scope)
+    except mcpconfig.ConfigError as e:
+        c.print(f"Can't add that: {e}", markup=False, highlight=False)
+        return
+    c.print(f"Added {name} to {written}.", markup=False, highlight=False)
+    if scope == "local" and "mcp-local-gitignore" not in settings._WARNED:
+        settings._WARNED.add("mcp-local-gitignore")
+        c.print("That file is personal: add it to your .gitignore (pycode does not edit .gitignore for you).", style="dim")
+    if scope == "user" and m is not None and m.enabled:
+        m.reload()
+        c.print(f"Starting {name}... /mcp shows the state.", markup=False, highlight=False)
+    elif scope != "user":
+        c.print("Run /trust to review it and start it.")
+
+
+def mcp_remove(agent, rest):
+    c, m = ui.console, agent.mcp
+    words = rest.split()
+    scopes = [w[2:] for w in words if w in ("--user", "--project", "--local")]
+    names = [w for w in words if not w.startswith("--")]
+    if len(names) != 1 or len(scopes) > 1 or len(scopes) + len(names) != len(words):
+        c.print("Usage: /mcp remove <name> \\[--user|--project|--local]")
+        return
+    name, root = names[0], agent.ws.root
+    where = mcpconfig.defined_in(root, name)
+    if scopes:
+        if scopes[0] not in where:
+            c.print(f"{name!r} is not in the {scopes[0]} file.", markup=False, highlight=False)
+            return
+        scope = scopes[0]
+    elif len(where) == 1:
+        scope = where[0]
+    elif where:
+        c.print(f"{name!r} is defined in several files ({', '.join(where)}); say which: /mcp remove {name} --{where[0]}", markup=False, highlight=False)
+        return
+    else:
+        theirs = mcpconfig.claude_files_defining(root, name)
+        if theirs:
+            c.print(f"{name!r} comes from {theirs[0]}, a Claude Code file pycode never edits. Remove it there by hand.", markup=False, highlight=False)
+        else:
+            c.print(f"No MCP server named {name!r} in the files pycode can edit. /mcp lists them.", markup=False, highlight=False)
+        return
+    path = mcpconfig.target_path(scope, root)
+    if not _ask_yes(f"Remove MCP server {name!r} from {path}? \\[y/N]: "):
+        c.print("Nothing was removed.")
+        return
+    try:
+        mcpconfig.remove(root, name, scope)
+    except mcpconfig.ConfigError as e:
+        c.print(f"Can't remove that: {e}", markup=False, highlight=False)
+        return
+    c.print(f"Removed {name} from {path}.", markup=False, highlight=False)
+    if m is not None and m.enabled:
+        m.reload()
+
+
+def mcp_logs(agent, name):
+    c, m = ui.console, agent.mcp
+    conn = m.conns.get(name) if m is not None else None
+    if conn is None:
+        c.print(f"No running or failed server named {name!r}. /mcp lists them.", markup=False, highlight=False)
+        return
+    lines = list(conn.stderr)[-50:]
+    if not lines:
+        c.print(f"{name} has written nothing to stderr.", markup=False, highlight=False)
+        return
+    c.print(f"Last {len(lines)} stderr lines from {name} (the server's own words, not pycode's):", style="dim", markup=False, highlight=False)
+    for line in lines:
+        c.print("  " + mcp.clean_line(mcp.scrub(line, conn.secrets), 300), markup=False, highlight=False)
+
+
 def mcp_command(agent, rest):
-    """/mcp, /mcp restart <name>, /mcp tools [name]."""
+    """/mcp, /mcp restart <name>, /mcp tools [name], /mcp add, /mcp remove, /mcp logs <name>."""
     c = ui.console
     m = agent.mcp
+    head = rest.split(None, 1)
+    if head and head[0] in ("add", "remove"):
+        if head[0] == "add":
+            mcp_add(agent, head[1] if len(head) > 1 else "")
+        else:
+            mcp_remove(agent, head[1] if len(head) > 1 else "")
+        return
     if m is None or not m.enabled:
         c.print("MCP servers are turned off in this session (--no-mcp or \"mcp\": false).")
         return
@@ -349,8 +458,11 @@ def mcp_command(agent, rest):
     elif parts[0] == "tools" and len(parts) <= 2:
         for line in mcp.tools_lines(m, parts[1] if len(parts) == 2 else None):
             c.print(line, markup=False, highlight=False)
+    elif parts[0] == "logs" and len(parts) == 2:
+        mcp_logs(agent, parts[1])
     else:
-        c.print("Usage: /mcp   |   /mcp restart <name>   |   /mcp tools \\[name]")
+        c.print("Usage: /mcp   |   /mcp restart <name>   |   /mcp tools \\[name]   |   /mcp logs <name>   |   "
+                "/mcp add <name> \\[--user|--project|--local] \\[--env K=V] -- <command> \\[args]   |   /mcp remove <name> \\[--user|--project|--local]")
 
 
 def agents_listing(agent):

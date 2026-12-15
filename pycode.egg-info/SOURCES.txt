@@ -18,6 +18,7 @@ pycode/gitinfo.py
 pycode/hooks.py
 pycode/images.py
 pycode/mcp.py
+pycode/mcpconfig.py
 pycode/memory.py
 pycode/mentions.py
 pycode/permissions.py
