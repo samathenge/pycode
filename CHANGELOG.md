@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to pycode are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
+versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look like `0.4.0b13`). No release dates are recorded yet.
+
+## [Unreleased]
+
+## [0.4.0b13]
+
+### Added
+- `pycode --version` prints `pycode <version>` and exits.
+- Packaging for PyPI: the distribution is named `pycode-agent` (a placeholder until the name is confirmed free; the command and the
+  import package are still `pycode`), SPDX license metadata, classifiers, project URLs, a `release` extra, `MANIFEST.in`.
+- GitHub Actions: `ci.yml` (tests on Linux and Windows, Python 3.10, 3.12 and 3.14, plus a build-and-install check) and `release.yml`
+  (tag `v<version>` publishes to PyPI by Trusted Publishing and creates a GitHub Release; a manual run publishes to TestPyPI).
+- `scripts/check_version_tag.py` refuses a release unless the tag equals `v` + the package version.
+- Documentation: `RELEASING.md`, `CONTRIBUTING.md`, `SECURITY.md`, and a README quickstart, providers table, extras, file locations
+  and a one-screen safety summary.
+- Tests for the packaging metadata, the workflows, the release script and the README tables (`tests/test_packaging.py`).
+
+### Changed
+- The minimum Python version is now **3.10** (it was declared as 3.9). On 3.9 two `web_fetch` timeout tests fail, because the code
+  catches `TimeoutError`, which is not the socket timeout type before 3.10.
+- The README install instructions use the distribution name `pycode-agent`.
+
+### Known issues
+- Some built-in messages and the bundled `docx`/`xlsx`/`pptx` skills still tell you to install `pycode[office]` (or `[pdf]`, `[images]`).
+  The extra names are right; the distribution name to use is `pycode-agent`.
+
+## [0.4.0 betas]
+
+Condensed from the README; the individual beta builds are not listed separately.
+
+### Added
+- **Agent and tools:** read, write, edit (exact string replace), list, glob and grep tools; `bash` with background jobs; `delete_file`;
+  a to-do list; subagents (`task`); `web_fetch` and `web_search`; plan mode. Files must be read before they are edited, and encodings
+  and line endings (UTF-8, UTF-16, cp1252, CRLF/LF) are preserved.
+- **Providers:** any OpenAI-compatible API or local model (built-in entries for openai, groq, gemini, openrouter, deepseek, mistral,
+  together, ollama, lmstudio, plus a custom endpoint), `/test`, `/models`, `--debug` with secrets redacted.
+- **Input line:** a prompt_toolkit line editor with multi-line input, history, key bindings and a status line.
+- **Output polish:** Markdown replies, a spinner, and model text treated as untrusted (control characters removed).
+- **`/auto` and `/log`:** hands-off mode with quiet display and a log of everything that ran.
+- **Skills:** local `SKILL.md` skills (project, user, `.claude`, bundled `docx`, `xlsx`, `pptx`) and `/skill install`, `update` and `remove`.
+- **MCP servers:** configured per user, project or local scope, started only after you trust them.
+- **Sessions:** saved conversations with `--continue`, `--resume`, `/sessions`, and `--no-session`.
+- **Working context:** `@file` references, images with `/vision`, PDF, notebook and Office files (`pycode[pdf]`, `[office]`, `[images]`),
+  `PYCODE.md` memory files, git awareness, context compaction, checkpoints and `/undo`.
+- **Customisation:** settings files compatible with Claude Code's formats, custom slash commands, hooks.
+- **Trust model:** permission modes (`ask`, `edits`, `auto`, `plan`), allow/deny/ask rules, trust prompts for project hooks and allow
+  rules, deletes that go to the Recycle Bin or Trash, no telemetry, and no way to turn off TLS certificate checks.
+
+[Unreleased]: https://github.com/samathenge/pycode/compare/v0.4.0b13...HEAD
+[0.4.0b13]: https://github.com/samathenge/pycode/releases/tag/v0.4.0b13

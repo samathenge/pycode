@@ -730,7 +730,7 @@ def test_bundled_skills_are_in_a_built_wheel(tmp_path):
                        capture_output=True, text=True, timeout=240, cwd=str(tmp_path))
     if r.returncode != 0:
         pytest.skip("could not build a wheel offline: " + r.stderr[-200:])
-    names = zipfile.ZipFile(next(out.glob("pycode-*.whl"))).namelist()
+    names = zipfile.ZipFile(next(out.glob("*.whl"))).namelist()
     for n in ("docx", "xlsx", "pptx"):
         assert f"pycode/bundled_skills/{n}/SKILL.md" in names
 

@@ -4,3 +4,4 @@ __pycache__/
 .pycode/
 build/
 dist/
+.venv/

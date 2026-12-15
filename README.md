@@ -1,12 +1,55 @@
 # pycode
 
+[![CI](https://github.com/samathenge/pycode/actions/workflows/ci.yml/badge.svg)](https://github.com/samathenge/pycode/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/pycode-agent.svg)](https://pypi.org/project/pycode-agent/)
+[![Python versions](https://img.shields.io/pypi/pyversions/pycode-agent.svg)](https://pypi.org/project/pycode-agent/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A terminal coding agent, **inspired by Claude Code**, that works with **any OpenAI-compatible API** (OpenAI, Groq, Gemini, OpenRouter, DeepSeek, Mistral, Together) or **local model** (Ollama, LM Studio, llama.cpp, vLLM). Bring your own key. pycode is an independent project: it is not made by or affiliated with Anthropic, and it only shares file *formats* with Claude Code (see "Settings, commands and hooks").
+
+## Contents
+
+- [Quickstart (60 seconds)](#quickstart-60-seconds)
+- [Install](#install)
+- [Run](#run)
+- [Providers](#providers)
+- [Bundled skills and extras](#bundled-skills-and-extras)
+- [Safety model on one screen](#safety-model-on-one-screen)
+- [Where pycode keeps its files](#where-pycode-keeps-its-files)
+- [Config](#config-optional-pycodeconfigjson), [Permissions](#permissions), [Skills](#skills), [MCP servers](#mcp-servers), [Development](#development)
+
+## Quickstart (60 seconds)
+
+You need Python 3.10 or newer and an API key for an OpenAI-compatible provider (or a local model such as Ollama).
+
+```bash
+pipx install --pip-args="--pre" pycode-agent   # or: python -m pip install --pre pycode-agent  (the command is still `pycode`)
+cd your-project
+pycode                         # pick a provider, paste your key (hidden), say yes to save it
+```
+
+Then type a first prompt at the `>` prompt, for example `explain what this project does`. The model asks before it edits a file or runs a command (the default `ask` mode). `/help` lists the commands; `/mode`, `/undo` and `/auto` are the ones to learn first.
+
+> **Name note.** The PyPI *distribution* is `pycode-agent`; the command and the Python package are both still `pycode`. Another, unrelated project on PyPI also installs a top-level `pycode` module, so the two must not share an environment. Install pycode with `pipx` (its own isolated environment) or in a virtual environment of its own.
+
+On Windows, **Windows Terminal** is the terminal pycode is tested in; PowerShell 5.1 is the default shell for the `bash` tool (see "Shell").
+
 
 ## Install
 
 ```bash
+pipx install --pip-args="--pre" pycode-agent   # recommended: its own isolated environment
+python -m pip install --pre pycode-agent       # or into a virtual environment you manage
+# --pre allows pre-releases; while every release is a beta, this is the form to use
+```
+
+From a clone of the repository (for development):
+
+```bash
 python -m pip install -e .        # installs the `pycode` command (run from the repo folder)
 ```
+
+`pycode --version` prints the installed version.
 
 ## Run
 
@@ -65,6 +108,78 @@ pycode -p "add type hints to utils.py"
 Built-in providers and their key env vars: `openai` (OPENAI_API_KEY), `groq` (GROQ_API_KEY), `gemini` (GEMINI_API_KEY), `openrouter` (OPENROUTER_API_KEY), `deepseek` (DEEPSEEK_API_KEY), `mistral` (MISTRAL_API_KEY), `together` (TOGETHER_API_KEY), `ollama`, `lmstudio` (no key).
 
 Default model names go stale quickly, so pass `--model` or set one in the config.
+
+## Providers
+
+The built-in providers, from `pycode/providers.py` (use `--provider <name>`). Default models go stale quickly, so pass `--model` or set one in the config.
+
+| Provider | Base URL | API key env var | Default model |
+|---|---|---|---|
+| `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | `gpt-4.1` |
+| `groq` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `llama-3.3-70b-versatile` |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai/` | `GEMINI_API_KEY` | `gemini-2.5-pro` |
+| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | `openai/gpt-4.1` |
+| `deepseek` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | `deepseek-chat` |
+| `mistral` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | `mistral-large-latest` |
+| `together` | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` | `Qwen/Qwen2.5-Coder-32B-Instruct` |
+| `ollama` | `http://localhost:11434/v1` | (none) | `qwen2.5-coder:7b` |
+| `lmstudio` | `http://localhost:1234/v1` | (none) | `local-model` |
+
+For anything else that speaks the OpenAI chat-completions API (a hosted service such as NVIDIA NIM, or your own vLLM or llama.cpp server), use the custom route and give its base URL, which usually ends in `/v1`. Take the exact base URL and model name from your provider's documentation:
+
+```bash
+pycode --provider custom --base-url https://<your-provider-host>/v1 --model <model-name> --api-key ...
+```
+
+See "Using a provider that isn't in the list" above for the interactive route.
+
+## Bundled skills and extras
+
+**Bundled skills.** pycode ships three small skills inside the package: `docx`, `xlsx` and `pptx`. Each is a short set of instructions (a `SKILL.md`) telling the model how to create a Word, Excel or PowerPoint file by writing a short Python script and running it, which you approve like any other command. They need no setup to be listed or loaded (`/skills` shows them), and they rank below your own and your project's skills of the same name (see "Skills").
+
+**Optional extras.** The core install is small. Extras add libraries for reading and producing documents:
+
+| Install | Adds | Enables |
+|---|---|---|
+| `pycode-agent[pdf]` | `pypdf` | reading `.pdf` files with `read_file` and `@file` (text only, no OCR) |
+| `pycode-agent[office]` | `python-docx`, `openpyxl`, `python-pptx` | reading `.docx`, `.xlsx`, `.pptx` files, and the libraries the bundled skills use to create them |
+| `pycode-agent[images]` | `Pillow` | shrinking images over 5 MB so they can be attached |
+| `pycode-agent[all]` | all of the above | everything above |
+
+For example: `python -m pip install "pycode-agent[all]"` (with `pipx`: `pipx install "pycode-agent[all]"`).
+
+**Without an extra** nothing breaks: pycode keeps working and the affected action explains what is missing. A `.pdf` or Office file is refused with a message naming the missing library and the extra to install; an image over 5 MB is refused instead of being shrunk; a bundled skill tells you the install command instead of installing anything. Notebooks (`.ipynb`) need no extra. Note that these built-in messages may still print the extra as `pycode[pdf]`; the extra names are the same, so install `pycode-agent[pdf]`.
+
+## Safety model on one screen
+
+The short version; each point links to the section that has the details and the exceptions.
+
+- **Permission modes** (`ask`, `edits`, `auto`, `plan`): by default every file write and shell command asks first, with a diff for edits. `plan` is read-only. See [Permissions](#permissions).
+- **Rules**: `/allow` and `/deny` rules say what is always allowed or blocked; deny beats allow beats ask. Allow rules are a convenience, not a sandbox, and `bash` is not sandboxed. See [Rules](#rules).
+- **Trust prompts**: hooks and `allow` rules found in a project's settings files (which a cloned repository may have written) do nothing until you confirm them, and are asked about again if they change. A skill body can never change permissions, trust, hooks or settings. See "Trust: project hooks and project allow rules" and "Skills".
+- **`/auto`**: no permission prompts and quiet output, for throwaway or version-controlled projects. Deny rules, the delete guard, hooks, read-before-edit and checkpoints still apply, and web tools run without asking. See [Hands-off mode: `/auto` and `/log`](#hands-off-mode-auto-and-log).
+- **Deleting is safe**: `delete_file` moves files to the Recycle Bin (Trash on macOS/Linux), asks first, and never falls back to a permanent delete; shell commands that look like permanent deletes are blocked (best-effort). See [Deleting files is safe](#deleting-files-is-safe).
+- **Untrusted text**: web pages, file contents and model output are treated as data, not instructions. See [Web tools](#web-tools) and [Output](#output).
+- **Privacy**: your prompts and what the model has read go to your model provider; there is no telemetry; saved sessions are plain unencrypted files. See [Network access](#network-access) and [Saved sessions](#saved-sessions).
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Where pycode keeps its files
+
+Your user folder is `~/.pycode` (on Windows, `.pycode` inside your user profile folder, for example `C:\Users\<you>\.pycode`):
+
+| What | Where |
+|---|---|
+| Config: default provider, saved keys (plain text, owner-only permissions), settings, trusted projects | `~/.pycode/config.json` |
+| Prompt history (the line editor) | `~/.pycode/history` |
+| Saved sessions (unencrypted JSON) | `~/.pycode/sessions/<project-hash>/` |
+| File backups for `/undo` (removed after 14 days) | `~/.pycode/checkpoints/` |
+| Your memory notes for every project | `~/.pycode/PYCODE.md` |
+| Your skills, custom commands and subagents | `~/.pycode/skills/`, `~/.pycode/commands/`, `~/.pycode/agents/` |
+
+Inside each project: `.pycode/settings.json` (permission rules; may be committed), `.pycode/settings.local.json` (personal; gitignore it), `.pycode/skills/`, `.pycode/commands/`, `.pycode/agents/`, and a `PYCODE.md` (or `AGENTS.md` / `CLAUDE.md`) memory file in the project root. pycode also reads (never writes) some files in `~/.claude` and `<project>/.claude`; see "Settings files and Claude Code compatibility".
+
+**Uninstall.** `pipx uninstall pycode-agent` (or `python -m pip uninstall pycode-agent`). That removes the program only. To clear what it saved, delete the `~/.pycode` folder (this includes any saved API key and all sessions) and any `.pycode` folders inside your projects. To clear just one project's sessions, use `/sessions clear` (see "Saved sessions").
 
 ## Config (optional): `~/.pycode/config.json`
 
@@ -179,7 +294,7 @@ provider in `~/.pycode/config.json`:
 Without the flag, pycode prints "this model is not marked as vision-capable; use /vision on" and sends the prompt without the image.
 
 - PNG, JPEG, GIF and WebP; the file's first bytes are checked, not just its name. At most 3 images per prompt (extras are dropped with a note).
-- Each image must be 5 MB or less. A bigger one is shrunk if Pillow is installed (`python -m pip install "pycode[images]"`), otherwise refused.
+- Each image must be 5 MB or less. A bigger one is shrunk if Pillow is installed (`python -m pip install "pycode-agent[images]"`), otherwise refused.
 - Paths must be inside the project unless you started pycode with `--allow-outside`.
 - Saved sessions keep a placeholder such as `[image: shot.png, 123 KB]`, never the image data. A resumed session does not re-send images.
 - When the model calls `read_file` on an image it only gets a short description (type, size, dimensions); it never receives the bytes.
@@ -190,10 +305,10 @@ Without the flag, pycode prints "this model is not marked as vision-capable; use
 
 | Type | Needs | Install |
 |---|---|---|
-| `.pdf` (text only, no OCR) | `pypdf` | `python -m pip install "pycode[pdf]"` |
-| `.docx`, `.xlsx`, `.pptx` | `python-docx`, `openpyxl`, `python-pptx` | `python -m pip install "pycode[office]"` |
+| `.pdf` (text only, no OCR) | `pypdf` | `python -m pip install "pycode-agent[pdf]"` |
+| `.docx`, `.xlsx`, `.pptx` | `python-docx`, `openpyxl`, `python-pptx` | `python -m pip install "pycode-agent[office]"` |
 | `.ipynb` notebooks | nothing | built in |
-| everything above | | `python -m pip install "pycode[all]"` |
+| everything above | | `python -m pip install "pycode-agent[all]"` |
 
 PDFs show `--- page N ---` markers and the page count; ask for a range with `read_file`'s `pages` argument (`"1-5"`, at most 20 pages per
 call; `pages` also selects notebook cells and slides). Notebooks list each cell with its index, type and execution count, cut long outputs
@@ -336,7 +451,7 @@ You review code changes. Look for bugs first, then missing tests...
 
 ## Skills
 
-A skill is a folder with a `SKILL.md` (instructions for the model) and, optionally, supporting files such as scripts and templates. **Installing skills from GitHub is not available yet**; for now you create or copy the folders yourself.
+A skill is a folder with a `SKILL.md` (instructions for the model) and, optionally, supporting files such as scripts and templates. You can create or copy the folders yourself, or install them from GitHub with `/skill install` (see "Installing skills").
 
 **Where they live** (a higher one replaces a lower one with the same name, ignoring letter case; a collision warns once):
 
@@ -358,7 +473,7 @@ Precedence is project, then user, then bundled; within a scope `.pycode` beats `
 
 **`/skills`** lists every skill with its source (bundled, user, project, `.claude`), state (available, model-only, user-only, disabled by trust, shadowed by another) and the first 80 characters of its description; `/skills <name>` shows the full description, folder and files.
 
-**Bundled skills.** `docx`, `xlsx` and `pptx` are short guides for making Word, Excel and PowerPoint files: check that the library is installed (otherwise `python -m pip install "pycode[office]"`), write a small Python script with `write_file`, run it with `bash` (you approve it), read the result back with `read_file`, and never overwrite your original. PDF, notebook and Office files are read-only to `edit_file`.
+**Bundled skills.** `docx`, `xlsx` and `pptx` are short guides for making Word, Excel and PowerPoint files: check that the library is installed (otherwise `python -m pip install "pycode-agent[office]"`), write a small Python script with `write_file`, run it with `bash` (you approve it), read the result back with `read_file`, and never overwrite your original. PDF, notebook and Office files are read-only to `edit_file`.
 
 Example, `.pycode/skills/changelog/SKILL.md`:
 
@@ -431,6 +546,8 @@ pycode tracks how full the conversation is, using the token counts your provider
 python -m pip install -e ".[dev]"
 python -m pytest
 ```
+
+The tests run offline and need no API key. See [CONTRIBUTING.md](CONTRIBUTING.md); releases are described in [RELEASING.md](RELEASING.md) and changes in [CHANGELOG.md](CHANGELOG.md).
 
 ## Notes on local models
 

@@ -1,0 +1,75 @@
+# Tests and a build check. Needs no secrets and never publishes anything.
+# Note: tests/test_cli_smoke.py (pexpect, pseudo-terminal) skips itself on Windows by design; it runs on Linux.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # 3.10 is the oldest supported version (3.9 fails two web-timeout tests); 3.14 is the newest stable one tested.
+        python: ["3.10", "3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Run the test suite
+        run: python -m pytest -q
+
+  build:
+    name: build and check the package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install build twine
+          python -m build
+          twine check dist/*
+      - name: Install the wheel into a clean venv and try it
+        run: |
+          python -m venv /tmp/clean
+          /tmp/clean/bin/python -m pip install dist/*.whl
+          /tmp/clean/bin/pycode --version
+          /tmp/clean/bin/pycode --help > /dev/null
+          cd /tmp
+          /tmp/clean/bin/python - <<'PY'
+          import pathlib, pycode
+          root = pathlib.Path(pycode.__file__).parent / "bundled_skills"
+          found = sorted(p.parent.name for p in root.glob("*/SKILL.md"))
+          assert found == ["docx", "pptx", "xlsx"], found
+          print("bundled skills present:", found)
+          PY

@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import config, gitinfo, hooks, mcp, providers, render, sessions, ui
+from . import __version__, config, gitinfo, hooks, mcp, providers, render, sessions, ui
 from .agent import Agent
 from .permissions import PermissionManager
 from .providers import PROVIDERS, is_local_url, pick_provider, prompt_custom, resolve
@@ -16,6 +16,7 @@ LOCAL_PROVIDERS = ("ollama", "lmstudio")
 
 def build_parser():
     ap = argparse.ArgumentParser(prog="pycode", description="Claude Code-style coding agent for any OpenAI-compatible API or local model")
+    ap.add_argument("--version", action="version", version=f"pycode {__version__}")
     ap.add_argument("-p", "--prompt", help="run one prompt non-interactively and exit")
     ap.add_argument("--output-format", choices=["text", "json", "stream-json"], help="with -p: text (default), json (one object on stdout) or stream-json (one JSON object per line)")
     ap.add_argument("--provider", help=f"one of: {', '.join(PROVIDERS)}, or 'custom' (with --base-url, or entered interactively)")

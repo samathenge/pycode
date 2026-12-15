@@ -1,0 +1,7 @@
+include LICENSE README.md CHANGELOG.md RELEASING.md CONTRIBUTING.md SECURITY.md requirements.txt
+recursive-include pycode/bundled_skills *.md
+recursive-include tests *.py
+recursive-include scripts *.py
+prune build
+prune dist
+global-exclude __pycache__ *.py[cod] *.egg-info
