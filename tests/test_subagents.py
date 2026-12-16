@@ -554,7 +554,9 @@ def test_can_ask_false_declines_without_prompting(agent, server, ws, monkeypatch
 def test_a_cd_in_the_subagent_does_not_move_the_parents_shell(agent, server, ws):
     (ws.root / "deep").mkdir()
     before = ws.shell.cwd
-    server.script = [task("go", "general"), call("bash", command="cd deep && pwd"), call("bash", command="pwd"), {"text": "done"}, {"text": "ok"}]
+    where = "(Get-Location).Path" if ws.shell.spec.name == "powershell" else "pwd"     # `pwd` prints a formatted object in PowerShell
+    go = "cd deep; " + where if ws.shell.spec.name == "powershell" else "cd deep && pwd"
+    server.script = [task("go", "general"), call("bash", command=go), call("bash", command=where), {"text": "done"}, {"text": "ok"}]
     agent.run_turn("go")
     assert "deep" in tool_msgs(server.requests[3])[-1]               # the subagent's own shell did move
     assert ws.shell.cwd == before                                    # the parent's did not

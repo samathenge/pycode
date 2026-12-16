@@ -457,3 +457,11 @@ def test_broken_hook_entries_never_crash_the_repl(agent, server):
     server.script = [call("bash", command="echo works"), {"text": "ok"}]
     agent.run_turn("go")
     assert "works" in tool_result(server)
+
+
+def test_powershell_hooks_pass_the_exit_code_through():
+    """powershell -Command turns every native exit code into 1 unless the script ends with `exit`; hooks need the real code (2 = block)."""
+    from pycode.shell import ShellSpec
+    script = ShellSpec("powershell", "pwsh").argv('& "tool.exe" arg', track_cwd=False)[-1]
+    assert script.rstrip().endswith("exit $__rc") and "$LASTEXITCODE" in script
+    assert "$__rc = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0)" in script

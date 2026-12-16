@@ -2,6 +2,7 @@
 prompt_toolkit is driven with a pipe input and a dummy output, so no terminal is needed."""
 import os
 import stat
+import threading
 import sys
 import types
 
@@ -20,12 +21,19 @@ BUILTINS = repl.BUILTIN_COMMANDS
 UP, DOWN, ENTER, ALT_ENTER, CTRL_J, CTRL_C, CTRL_D = "\x1b[A", "\x1b[B", "\r", "\x1b\r", "\n", "\x03", "\x04"
 
 
-def ask(agent, keys, cfg=None, history=None, hints=None):
+def send_later(inp, text, delay=0.5):
+    """Type after the prompt has started (history loads in the background; on Windows a key sent earlier is read first)."""
+    t = threading.Timer(delay, inp.send_text, args=(text,))
+    t.daemon = True
+    t.start()
+
+
+def ask(agent, keys, cfg=None, history=None, hints=None, later=False):
     """Type `keys` into a real prompt_toolkit session and return what it submits."""
     with create_pipe_input() as inp:
         il = InputLine(agent, BUILTINS, cfg or {}, history=history, input=inp, output=DummyOutput(),
                        on_hint=(hints.append if hints is not None else (lambda t: None)))
-        inp.send_text(keys)
+        (send_later if later else (lambda i, k: i.send_text(k)))(inp, keys)
         return il.ask()
 
 
@@ -120,7 +128,7 @@ def test_history_off_writes_nothing(agent, isolated_home, how):
         il = InputLine(agent, BUILTINS, cfg, input=inp, output=DummyOutput())
         inp.send_text("one" + ENTER)
         il.ask()
-        inp.send_text(UP + ENTER)
+        send_later(inp, UP + ENTER)
         assert il.ask() == "one"
     assert not (isolated_home / "history").exists()
 
@@ -137,15 +145,15 @@ def test_up_arrow_recalls_the_previous_line(agent, isolated_home):
         il.ask()
         inp.send_text("second" + ENTER)
         il.ask()
-        inp.send_text(UP + ENTER)
+        send_later(inp, UP + ENTER)
         assert il.ask() == "second"
-        inp.send_text(UP + UP + ENTER)
+        send_later(inp, UP + UP + ENTER)
         assert il.ask() == "first one"
 
 
 def test_history_is_loaded_across_sessions(agent, isolated_home):
     ask(agent, "from yesterday" + ENTER)
-    assert ask(agent, UP + ENTER) == "from yesterday"
+    assert ask(agent, UP + ENTER, later=True) == "from yesterday"
 
 
 def test_slash_commands_are_stored_but_secret_commands_are_not(agent, isolated_home):

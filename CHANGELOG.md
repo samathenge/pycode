@@ -5,6 +5,16 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+## [0.4.0b14]
+
+### Fixed
+- **Windows (PowerShell): a hook that exits with code 2 now blocks, as documented.** `powershell -Command` reported every non-zero
+  program exit code as 1, so blocking hooks (PreToolUse, UserPromptSubmit, ...) were silently ignored on Windows. The exit code of
+  hooks and background commands is now passed through.
+
+### Changed
+- Tests: the Windows CI run found test-harness differences (process checks, history timing, console detection); they are fixed.
+
 ## [0.4.0b13]
 
 ### Added

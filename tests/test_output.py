@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def mk(monkeypatch, terminal=True, width=80, height=40):
     buf = io.StringIO()
-    c = Console(file=buf, force_terminal=terminal, width=width, height=height, color_system="standard" if terminal else None)
+    c = Console(file=buf, force_terminal=terminal, width=width, height=height, color_system="standard" if terminal else None, legacy_windows=False)
     monkeypatch.setattr(ui, "console", c)
     return buf
 

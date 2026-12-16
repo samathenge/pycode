@@ -26,6 +26,12 @@ _PS_POST = ("\n$__ok = $?\n"
             "Write-Output (\"`n%s\" + (Get-Location).Path)\nexit $__rc\n") % MARKER
 
 
+# Without the cwd trailer (hooks, background jobs) PowerShell -Command would turn any native exit code (2, 3, ...) into 1.
+_PS_EXIT = ("\n$__ok = $?\n"
+            "$__rc = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { $LASTEXITCODE } elseif ($__ok) { 0 } else { 1 }\n"
+            "exit $__rc\n")
+
+
 class ShellSpec:
     def __init__(self, name, exe):
         self.name = name      # bash | sh | powershell | cmd
@@ -43,7 +49,7 @@ class ShellSpec:
         if self.name in ("bash", "sh"):
             return [self.exe, "-c", (_POSIX_TRAP + command) if track_cwd else command]
         if self.name == "powershell":
-            script = _PS_PRE + command + (_PS_POST if track_cwd else "")
+            script = _PS_PRE + command + (_PS_POST if track_cwd else _PS_EXIT)
             return [self.exe, "-NoProfile", "-NonInteractive", "-Command", script]
         tail = f" & echo. & echo {MARKER}%cd%" if track_cwd else ""
         return [self.exe, "/d", "/s", "/c", command + tail]
