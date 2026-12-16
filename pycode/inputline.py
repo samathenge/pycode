@@ -107,6 +107,9 @@ def make_history(path=None, limit=HISTORY_LIMIT):
                 return []
 
         def load_history_strings(self):
+            if self.path is None:                   # memory only: keep what this session already added (a line can be
+                yield from list(self._loaded_strings)   # submitted before the first background load runs)
+                return
             entries = self._read()[-self.limit:]
             if entries:
                 self._last = entries[-1]

@@ -520,7 +520,7 @@ def test_prompt_text_and_colours(agent):
 def test_no_color_is_respected(agent, monkeypatch):
     from prompt_toolkit.output import ColorDepth
     monkeypatch.setenv("NO_COLOR", "1")
-    assert ColorDepth.default() == ColorDepth.DEPTH_1_BIT
+    assert ColorDepth.from_env() == ColorDepth.DEPTH_1_BIT               # (ColorDepth.default() opens the real console: not in CI)
     with create_pipe_input() as inp:
         InputLine(agent, BUILTINS, {}, input=inp, output=DummyOutput())       # builds with the no-colour style without error
 
@@ -623,3 +623,14 @@ def test_real_terminal_session(tmp_path, server):
     c.expect(pexpect.EOF, timeout=30)
     hist = (home / ".pycode" / "history").read_text(encoding="utf-8")
     assert "+first" in hist and "+second" in hist and "/exit" in hist
+
+
+def test_in_memory_history_keeps_a_line_added_before_the_first_load():
+    """On Windows a line can be submitted before the background history load runs; the load must not drop it."""
+    import asyncio
+    h = inputline.make_history(None)
+    h.append_string("early")
+
+    async def run():
+        return [x async for x in h.load()]
+    assert asyncio.run(run()) == ["early"]

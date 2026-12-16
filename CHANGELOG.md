@@ -13,6 +13,7 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
   hooks and background commands is now passed through.
 
 ### Changed
+- With `history: false` a line submitted before the first history load is no longer dropped from the in-session history.
 - Tests: the Windows CI run found test-harness differences (process checks, history timing, console detection); they are fixed.
 
 ## [0.4.0b13]
