@@ -47,6 +47,7 @@ release = ["build", "twine"]
 
 [project.scripts]
 pycode = "pycode.cli:main"
+scott = "pycode.cli:main"      # alias command: the same program as `pycode`
 
 [tool.setuptools]
 packages = ["pycode"]

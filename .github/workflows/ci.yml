@@ -65,6 +65,8 @@ jobs:
           /tmp/clean/bin/python -m pip install dist/*.whl
           /tmp/clean/bin/pycode --version
           /tmp/clean/bin/pycode --help > /dev/null
+          test "$(/tmp/clean/bin/scott --version)" = "$(/tmp/clean/bin/pycode --version)"
+          /tmp/clean/bin/scott --version
           cd /tmp
           /tmp/clean/bin/python - <<'PY'
           import pathlib, pycode

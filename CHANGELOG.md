@@ -5,6 +5,12 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+## [0.4.0b15]
+
+### Added
+- **`scott` command alias.** Typing `scott` now starts the same program as `pycode` (same options, same `~/.pycode` and `.pycode/` folders).
+  Nothing is renamed: the package, the distribution (`pycode-agent`) and all help text stay `pycode`.
+
 ## [0.4.0b14]
 
 ### Fixed

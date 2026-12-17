@@ -53,7 +53,7 @@ def test_required_metadata_keys_exist():
     for key in ("name", "description", "readme", "requires-python", "license", "license-files", "authors", "keywords", "classifiers", "urls", "dependencies", "scripts"):
         assert PROJECT.get(key), key
     assert PROJECT["license"] == "MIT"
-    assert PROJECT["scripts"] == {"pycode": "pycode.cli:main"}
+    assert PROJECT["scripts"]["pycode"] == "pycode.cli:main"        # `scott` is an alias; see the scott tests below
     assert not any(c.startswith("License ::") for c in PROJECT["classifiers"])      # deprecated next to an SPDX license
     for key in ("Homepage", "Source", "Issues", "Changelog"):
         assert "github.com/samathenge/pycode" in PROJECT["urls"][key]
@@ -102,6 +102,9 @@ def test_built_wheel_contains_the_bundled_skills(tmp_path):
     for n in ("docx", "xlsx", "pptx"):
         assert f"pycode/bundled_skills/{n}/SKILL.md" in names
     assert any(n.endswith("LICENSE") for n in names)
+    entry = next(n for n in names if n.endswith(".dist-info/entry_points.txt"))
+    listed = zipfile.ZipFile(next(tmp_path.glob("*.whl"))).read(entry).decode("utf-8")
+    assert "pycode = pycode.cli:main" in listed and "scott = pycode.cli:main" in listed
 
 
 # ---- scripts/check_version_tag.py ----------------------------------------
@@ -272,3 +275,26 @@ def test_version_flag_from_the_command_line(tmp_path):
     r = subprocess.run([sys.executable, "-m", "pycode", "--version"], capture_output=True, text=True, timeout=60, cwd=str(tmp_path),
                        env={**__import__("os").environ, "PYTHONPATH": str(ROOT), "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)})
     assert r.returncode == 0 and r.stdout.strip() == f"pycode {pycode.__version__}"
+
+
+# ---- the `scott` alias command --------------------------------------------
+
+def test_scripts_define_pycode_and_scott():
+    assert {"pycode", "scott"} <= set(PROJECT["scripts"])
+
+
+def test_scott_and_pycode_point_to_the_same_target():
+    assert PROJECT["scripts"]["scott"] == PROJECT["scripts"]["pycode"] == "pycode.cli:main"
+
+
+def test_ci_build_job_runs_scott_version():
+    _, ci = load_workflow("ci.yml")
+    build = str(ci["jobs"]["build"])
+    assert "scott --version" in build and "pycode --version" in build
+
+
+def test_scott_is_only_a_command_alias():
+    assert not (ROOT / "scott").exists()                       # no second import package
+    assert PROJECT["name"] == "pycode-agent"
+    assert PYPROJECT["tool"]["setuptools"]["packages"] == ["pycode"]
+    assert "`scott`" in README and "use `pycode`" in README

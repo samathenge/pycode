@@ -28,6 +28,8 @@ cd your-project
 pycode                         # pick a provider, paste your key (hidden), say yes to save it
 ```
 
+After installing, start it with `pycode` **or** `scott` (an alias: the same program, with the same options and the same `~/.pycode` folder). If another program called `scott` is already on your PATH, use `pycode`.
+
 Then type a first prompt at the `>` prompt, for example `explain what this project does`. The model asks before it edits a file or runs a command (the default `ask` mode). `/help` lists the commands; `/mode`, `/undo` and `/auto` are the ones to learn first.
 
 > **Name note.** The PyPI *distribution* is `pycode-agent`; the command and the Python package are both still `pycode`. Another, unrelated project on PyPI also installs a top-level `pycode` module, so the two must not share an environment. Install pycode with `pipx` (its own isolated environment) or in a virtual environment of its own.
