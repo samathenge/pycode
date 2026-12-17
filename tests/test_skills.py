@@ -711,7 +711,7 @@ def test_bundled_skills_are_present_valid_and_minimal():
         folder = root / name
         assert [p.name for p in folder.iterdir()] == ["SKILL.md"]
         text = (folder / "SKILL.md").read_text(encoding="utf-8")
-        assert 'python -m pip install "pycode[office]"' in text and "read_file" in text and "heredoc" in text
+        assert 'python -m pip install "pycode-terminal-agent[office]"' in text and "read_file" in text and "heredoc" in text
         assert "Never overwrite" in text and "PDF, notebook or Office files" in text
         assert len(text) < 4000
     found, warns = skills.discover("/nonexistent-root")

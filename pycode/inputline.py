@@ -12,7 +12,8 @@ import time
 from itertools import islice
 from pathlib import Path
 
-from . import commands, config, gitinfo, skills, ui
+from . import clipboard, commands, config, gitinfo, skills, ui
+from .clipboard import read_clipboard_text
 
 HISTORY_LIMIT = 1000
 COMPLETE_CAP = 200              # most candidates offered for one @ completion
@@ -20,6 +21,8 @@ SCAN_CAP = 5000                 # most directory entries looked at for one @ com
 DOUBLE_CTRL_C = 2.0             # seconds
 HINT = "Press Ctrl+C again (or Ctrl+D) to exit"
 PLAIN_ENV = "PYCODE_PLAIN_INPUT"   # set to anything non-empty to force the plain prompt
+PASTE_CAP = 200_000             # most characters one Ctrl+V inserts
+PASTE_HINT = "Nothing to paste (the clipboard holds no text)"
 
 # -- what never goes into the history file -------------------------------------------------------------------------
 # One place for the list. A line is kept out of the history (file and memory) if it matches any of these.
@@ -438,6 +441,13 @@ def toolbar_text(agent, width=80):
     return "".join(t for _s, t in toolbar_fragments(agent, width))
 
 
+def clean_paste(text):
+    """Clipboard text made safe to insert: one newline style, no control characters (except newline and tab), capped."""
+    text = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = text.encode("utf-8", "replace").decode("utf-8")          # a lone surrogate could not be saved to the history
+    return ui.sanitize(text)[:PASTE_CAP]
+
+
 # -- the input line itself -----------------------------------------------------------------------------------------
 
 def terminal_ok():
@@ -453,13 +463,14 @@ def terminal_ok():
 
 
 class InputLine:
-    def __init__(self, agent, builtins, cfg=None, *, history=None, input=None, output=None, on_hint=None):
+    def __init__(self, agent, builtins, cfg=None, *, history=None, input=None, output=None, on_hint=None, clipboard_reader=None):
         from prompt_toolkit import PromptSession
         from prompt_toolkit.styles import Style
 
         cfg = config.load_config() if cfg is None else cfg
         self.agent = agent
         self.on_hint = on_hint
+        self.clipboard_reader = clipboard_reader or read_clipboard_text
         self.last_ctrl_c = None
         self.clock = time.monotonic
         self.status = cfg.get("status_line", True) is not False
@@ -476,7 +487,9 @@ class InputLine:
             message=self._message, multiline=True, history=history, completer=completer, complete_while_typing=True,
             complete_in_thread=True, key_bindings=self._bindings(), bottom_toolbar=self._toolbar if self.status else None,
             prompt_continuation=self._continuation, style=style, include_default_pygments_style=False,
-            mouse_support=False, enable_history_search=False, reserve_space_for_menu=6, input=input, output=output)
+            mouse_support=False, enable_history_search=False, reserve_space_for_menu=3, input=input, output=output)
+        if clipboard.is_windows() and cfg.get("resize_redraw", True) is not False and terminal_ok():
+            self._install_resize_handler()
 
     # -- pieces ----------------------------------------------------------------------------------------------------
     def _message(self):
@@ -503,19 +516,60 @@ class InputLine:
         except Exception:
             return []
 
-    def _hint(self, event):
+    def _install_resize_handler(self):
+        """Windows re-wraps printed text on resize, so the renderer's remembered cursor position can be wrong, and moving
+        up by it could overwrite output. Redraw from the current cursor row instead. Best effort: never raises."""
+        try:
+            app = self.session.app
+            original = app._on_resize
+
+            def on_resize():
+                try:
+                    if not app.is_running or app.is_done:
+                        return
+                    out = app.output
+                    out.write_raw("\r")
+                    out.flush()
+                    out.erase_down()
+                    out.flush()
+                    app.renderer.reset(leave_alternate_screen=False)
+                    app._request_absolute_cursor_position()
+                    app._redraw()
+                except Exception:
+                    try:
+                        original()                      # prompt_toolkit's own handling
+                    except Exception:
+                        pass
+
+            app._on_resize = on_resize
+        except Exception:
+            pass
+
+    def _paste(self, event):
+        try:
+            text = clean_paste(self.clipboard_reader())
+            if text:
+                # one edit, never submitted; no completion pop-up, so the next Enter sends the prompt as pasted
+                event.current_buffer.insert_text(text, fire_event=False)
+            elif clipboard.is_windows():
+                self._hint(event, PASTE_HINT)
+        except Exception:
+            pass
+
+    def _hint(self, event, message=HINT):
         if self.on_hint is not None:
-            self.on_hint(HINT)
+            self.on_hint(message)
             return
         from prompt_toolkit.formatted_text import FormattedText
         from prompt_toolkit.application import run_in_terminal
         from prompt_toolkit.shortcuts import print_formatted_text
         out = event.app.output
-        run_in_terminal(lambda: print_formatted_text(FormattedText([("fg:ansibrightblack", HINT)]), output=out))
+        run_in_terminal(lambda: print_formatted_text(FormattedText([("fg:ansibrightblack", message)]), output=out))
 
     def _bindings(self):
         from prompt_toolkit.application import get_app
-        from prompt_toolkit.filters import Condition
+        from prompt_toolkit.enums import DEFAULT_BUFFER
+        from prompt_toolkit.filters import Condition, has_focus
         from prompt_toolkit.key_binding import KeyBindings
 
         kb = KeyBindings()
@@ -534,6 +588,11 @@ class InputLine:
                 b.insert_text("\n")
                 return
             b.validate_and_handle()
+
+        @kb.add("c-v", filter=has_focus(DEFAULT_BUFFER))
+        @kb.add("s-insert", filter=has_focus(DEFAULT_BUFFER))
+        def _paste(event):
+            self._paste(event)
 
         @kb.add("escape", "enter")
         @kb.add("c-j")

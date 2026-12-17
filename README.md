@@ -1,8 +1,8 @@
 # pycode
 
 [![CI](https://github.com/samathenge/pycode/actions/workflows/ci.yml/badge.svg)](https://github.com/samathenge/pycode/actions/workflows/ci.yml)
-[![PyPI version](https://img.shields.io/pypi/v/pycode-agent.svg)](https://pypi.org/project/pycode-agent/)
-[![Python versions](https://img.shields.io/pypi/pyversions/pycode-agent.svg)](https://pypi.org/project/pycode-agent/)
+[![PyPI version](https://img.shields.io/pypi/v/pycode-terminal-agent.svg)](https://pypi.org/project/pycode-terminal-agent/)
+[![Python versions](https://img.shields.io/pypi/pyversions/pycode-terminal-agent.svg)](https://pypi.org/project/pycode-terminal-agent/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A terminal coding agent, **inspired by Claude Code**, that works with **any OpenAI-compatible API** (OpenAI, Groq, Gemini, OpenRouter, DeepSeek, Mistral, Together) or **local model** (Ollama, LM Studio, llama.cpp, vLLM). Bring your own key. pycode is an independent project: it is not made by or affiliated with Anthropic, and it only shares file *formats* with Claude Code (see "Settings, commands and hooks").
@@ -23,7 +23,7 @@ A terminal coding agent, **inspired by Claude Code**, that works with **any Open
 You need Python 3.10 or newer and an API key for an OpenAI-compatible provider (or a local model such as Ollama).
 
 ```bash
-pipx install --pip-args="--pre" pycode-agent   # or: python -m pip install --pre pycode-agent  (the command is still `pycode`)
+pipx install --pip-args="--pre" pycode-terminal-agent   # or: python -m pip install --pre pycode-terminal-agent  (the command is still `pycode`)
 cd your-project
 pycode                         # pick a provider, paste your key (hidden), say yes to save it
 ```
@@ -32,7 +32,7 @@ After installing, start it with `pycode` **or** `scott` (an alias: the same prog
 
 Then type a first prompt at the `>` prompt, for example `explain what this project does`. The model asks before it edits a file or runs a command (the default `ask` mode). `/help` lists the commands; `/mode`, `/undo` and `/auto` are the ones to learn first.
 
-> **Name note.** The PyPI *distribution* is `pycode-agent`; the command and the Python package are both still `pycode`. Another, unrelated project on PyPI also installs a top-level `pycode` module, so the two must not share an environment. Install pycode with `pipx` (its own isolated environment) or in a virtual environment of its own.
+> **Name note.** The PyPI *distribution* is `pycode-terminal-agent`; the command and the Python package are both still `pycode`. Another, unrelated project on PyPI also installs a top-level `pycode` module, so the two must not share an environment. Install pycode with `pipx` (its own isolated environment) or in a virtual environment of its own.
 
 On Windows, **Windows Terminal** is the terminal pycode is tested in; PowerShell 5.1 is the default shell for the `bash` tool (see "Shell").
 
@@ -40,8 +40,8 @@ On Windows, **Windows Terminal** is the terminal pycode is tested in; PowerShell
 ## Install
 
 ```bash
-pipx install --pip-args="--pre" pycode-agent   # recommended: its own isolated environment
-python -m pip install --pre pycode-agent       # or into a virtual environment you manage
+pipx install --pip-args="--pre" pycode-terminal-agent   # recommended: its own isolated environment
+python -m pip install --pre pycode-terminal-agent       # or into a virtual environment you manage
 # --pre allows pre-releases; while every release is a beta, this is the form to use
 ```
 
@@ -143,14 +143,14 @@ See "Using a provider that isn't in the list" above for the interactive route.
 
 | Install | Adds | Enables |
 |---|---|---|
-| `pycode-agent[pdf]` | `pypdf` | reading `.pdf` files with `read_file` and `@file` (text only, no OCR) |
-| `pycode-agent[office]` | `python-docx`, `openpyxl`, `python-pptx` | reading `.docx`, `.xlsx`, `.pptx` files, and the libraries the bundled skills use to create them |
-| `pycode-agent[images]` | `Pillow` | shrinking images over 5 MB so they can be attached |
-| `pycode-agent[all]` | all of the above | everything above |
+| `pycode-terminal-agent[pdf]` | `pypdf` | reading `.pdf` files with `read_file` and `@file` (text only, no OCR) |
+| `pycode-terminal-agent[office]` | `python-docx`, `openpyxl`, `python-pptx` | reading `.docx`, `.xlsx`, `.pptx` files, and the libraries the bundled skills use to create them |
+| `pycode-terminal-agent[images]` | `Pillow` | shrinking images over 5 MB so they can be attached |
+| `pycode-terminal-agent[all]` | all of the above | everything above |
 
-For example: `python -m pip install "pycode-agent[all]"` (with `pipx`: `pipx install "pycode-agent[all]"`).
+For example: `python -m pip install "pycode-terminal-agent[all]"` (with `pipx`: `pipx install "pycode-terminal-agent[all]"`).
 
-**Without an extra** nothing breaks: pycode keeps working and the affected action explains what is missing. A `.pdf` or Office file is refused with a message naming the missing library and the extra to install; an image over 5 MB is refused instead of being shrunk; a bundled skill tells you the install command instead of installing anything. Notebooks (`.ipynb`) need no extra. Note that these built-in messages may still print the extra as `pycode[pdf]`; the extra names are the same, so install `pycode-agent[pdf]`.
+**Without an extra** nothing breaks: pycode keeps working and the affected action explains what is missing. A `.pdf` or Office file is refused with a message naming the missing library and the extra to install; an image over 5 MB is refused instead of being shrunk; a bundled skill tells you the install command instead of installing anything. Notebooks (`.ipynb`) need no extra. Note that these built-in messages may still print the extra as `pycode-terminal-agent[pdf]`; the extra names are the same, so install `pycode-terminal-agent[pdf]`.
 
 ## Safety model on one screen
 
@@ -181,7 +181,7 @@ Your user folder is `~/.pycode` (on Windows, `.pycode` inside your user profile 
 
 Inside each project: `.pycode/settings.json` (permission rules; may be committed), `.pycode/settings.local.json` (personal; gitignore it), `.pycode/skills/`, `.pycode/commands/`, `.pycode/agents/`, and a `PYCODE.md` (or `AGENTS.md` / `CLAUDE.md`) memory file in the project root. pycode also reads (never writes) some files in `~/.claude` and `<project>/.claude`; see "Settings files and Claude Code compatibility".
 
-**Uninstall.** `pipx uninstall pycode-agent` (or `python -m pip uninstall pycode-agent`). That removes the program only. To clear what it saved, delete the `~/.pycode` folder (this includes any saved API key and all sessions) and any `.pycode` folders inside your projects. To clear just one project's sessions, use `/sessions clear` (see "Saved sessions").
+**Uninstall.** `pipx uninstall pycode-terminal-agent` (or `python -m pip uninstall pycode-terminal-agent`). That removes the program only. To clear what it saved, delete the `~/.pycode` folder (this includes any saved API key and all sessions) and any `.pycode` folders inside your projects. To clear just one project's sessions, use `/sessions clear` (see "Saved sessions").
 
 ## Config (optional): `~/.pycode/config.json`
 
@@ -296,7 +296,7 @@ provider in `~/.pycode/config.json`:
 Without the flag, pycode prints "this model is not marked as vision-capable; use /vision on" and sends the prompt without the image.
 
 - PNG, JPEG, GIF and WebP; the file's first bytes are checked, not just its name. At most 3 images per prompt (extras are dropped with a note).
-- Each image must be 5 MB or less. A bigger one is shrunk if Pillow is installed (`python -m pip install "pycode-agent[images]"`), otherwise refused.
+- Each image must be 5 MB or less. A bigger one is shrunk if Pillow is installed (`python -m pip install "pycode-terminal-agent[images]"`), otherwise refused.
 - Paths must be inside the project unless you started pycode with `--allow-outside`.
 - Saved sessions keep a placeholder such as `[image: shot.png, 123 KB]`, never the image data. A resumed session does not re-send images.
 - When the model calls `read_file` on an image it only gets a short description (type, size, dimensions); it never receives the bytes.
@@ -307,10 +307,10 @@ Without the flag, pycode prints "this model is not marked as vision-capable; use
 
 | Type | Needs | Install |
 |---|---|---|
-| `.pdf` (text only, no OCR) | `pypdf` | `python -m pip install "pycode-agent[pdf]"` |
-| `.docx`, `.xlsx`, `.pptx` | `python-docx`, `openpyxl`, `python-pptx` | `python -m pip install "pycode-agent[office]"` |
+| `.pdf` (text only, no OCR) | `pypdf` | `python -m pip install "pycode-terminal-agent[pdf]"` |
+| `.docx`, `.xlsx`, `.pptx` | `python-docx`, `openpyxl`, `python-pptx` | `python -m pip install "pycode-terminal-agent[office]"` |
 | `.ipynb` notebooks | nothing | built in |
-| everything above | | `python -m pip install "pycode-agent[all]"` |
+| everything above | | `python -m pip install "pycode-terminal-agent[all]"` |
 
 PDFs show `--- page N ---` markers and the page count; ask for a range with `read_file`'s `pages` argument (`"1-5"`, at most 20 pages per
 call; `pages` also selects notebook cells and slides). Notebooks list each cell with its index, type and execution count, cut long outputs
@@ -475,7 +475,7 @@ Precedence is project, then user, then bundled; within a scope `.pycode` beats `
 
 **`/skills`** lists every skill with its source (bundled, user, project, `.claude`), state (available, model-only, user-only, disabled by trust, shadowed by another) and the first 80 characters of its description; `/skills <name>` shows the full description, folder and files.
 
-**Bundled skills.** `docx`, `xlsx` and `pptx` are short guides for making Word, Excel and PowerPoint files: check that the library is installed (otherwise `python -m pip install "pycode-agent[office]"`), write a small Python script with `write_file`, run it with `bash` (you approve it), read the result back with `read_file`, and never overwrite your original. PDF, notebook and Office files are read-only to `edit_file`.
+**Bundled skills.** `docx`, `xlsx` and `pptx` are short guides for making Word, Excel and PowerPoint files: check that the library is installed (otherwise `python -m pip install "pycode-terminal-agent[office]"`), write a small Python script with `write_file`, run it with `bash` (you approve it), read the result back with `read_file`, and never overwrite your original. PDF, notebook and Office files are read-only to `edit_file`.
 
 Example, `.pycode/skills/changelog/SKILL.md`:
 
@@ -565,6 +565,7 @@ The `>` prompt is a proper line editor (prompt_toolkit). It is used only when py
 | Alt+Enter, Ctrl+J | new line in the same prompt |
 | `\` at the end of a line, then Enter | continue on the next line (the backslash is dropped) |
 | Paste several lines | arrives as one prompt; it is not sent halfway |
+| Ctrl+V, Shift+Insert, right-click (Windows) | paste; Ctrl+Shift+V is handled by Windows Terminal itself |
 | Up / Down | earlier prompts (kept across sessions) |
 | Ctrl+R | search the history |
 | Tab | open the completion list (it never inserts anything by itself) |
@@ -575,6 +576,8 @@ Ctrl+C during a model turn still interrupts the turn, as before. Slash commands 
 **Completion.** `/` at the very start lists the built-in commands, your custom commands and the skills you can invoke, each with a one-line description (new files show up without a restart). `@` completes file and folder names relative to the project folder, one folder level at a time. It leaves out `node_modules`, `.git` and other skipped folders, honours `.gitignore` in a git project, and quotes names with spaces the way `@file` expects.
 
 **Status line.** One line under the prompt: mode, estimated context use (`ctx 12%`), model, MCP servers that are ready (`mcp 2`), and the folder with its git branch. Parts are dropped on narrow windows.
+
+**Resizing the window.** The status line sits under the prompt by design, not pinned to the bottom of the window, and the terminal re-wraps text that is already printed. On Windows pycode redraws the prompt after a resize (`"resize_redraw": false` turns that off). If resizing still garbles the display, use Windows Terminal, or set `"status_line": false`.
 
 **History.** Stored in `~/.pycode/history` (owner-only on Linux/macOS), at most 1,000 entries, no consecutive duplicates. A line is never stored, in the file or in memory, if it contains `--env`, `api_key`, `api-key`, `apikey`, `token`, `secret`, `password`, `authorization`, `Bearer `, or a key that looks like `sk-...`, `nvapi-...`, `ghp_...` or `github_pat_...`, or if it is a `/provider`, `/key`, `/search key` or `/mcp add` command. Nothing is written with `--no-session` or `"save_sessions": false`.
 

@@ -256,7 +256,7 @@ def test_missing_library_message(ws, monkeypatch, name, module, pkg, extra):
     with pytest.raises(ToolError) as e:
         tools.t_read_file(ws, name)
     ext = name[name.index("."):]
-    assert str(e.value) == f'Reading {ext} files needs {pkg}. Install it with: python -m pip install "pycode[{extra}]"'
+    assert str(e.value) == f'Reading {ext} files needs {pkg}. Install it with: python -m pip install "pycode-terminal-agent[{extra}]"'
 
 
 # -- read-only ------------------------------------------------------------------------------
@@ -296,7 +296,7 @@ def test_mention_notebook_and_missing_lib(ws, monkeypatch):
     real = builtins.__import__
     monkeypatch.setattr(builtins, "__import__", lambda n, *a, **k: (_ for _ in ()).throw(ImportError(n)) if n == "pypdf" else real(n, *a, **k))
     text, warns = mentions.expand(ws, "read @a.pdf")
-    assert text == "read @a.pdf" and 'Reading .pdf files needs pypdf. Install it with: python -m pip install "pycode[pdf]"' in warns[0]
+    assert text == "read @a.pdf" and 'Reading .pdf files needs pypdf. Install it with: python -m pip install "pycode-terminal-agent[pdf]"' in warns[0]
 
 
 def test_mention_truncation_note(ws, monkeypatch):

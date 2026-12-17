@@ -1,12 +1,12 @@
 # Releasing pycode
 
 Releases are published by GitHub Actions (`.github/workflows/release.yml`) using PyPI **Trusted Publishing**: no token or password is
-stored anywhere. The PyPI *distribution* name is set in one place, `pyproject.toml` (`name = ...`; currently the placeholder
-`pycode-agent`). The command and the import package are `pycode`.
+stored anywhere. The PyPI *distribution* name is set in one place, `pyproject.toml` (`name = ...`; currently
+`pycode-terminal-agent`). The command and the import package are `pycode`.
 
 ## One-time setup (do this by hand, once)
 
-1. **Confirm the name is free.** Open `https://pypi.org/project/pycode-agent/` and `https://test.pypi.org/project/pycode-agent/`. A 404 means
+1. **Confirm the name is free.** Open `https://pypi.org/project/pycode-terminal-agent/` and `https://test.pypi.org/project/pycode-terminal-agent/`. A 404 means
    the name is free. If you pick a different name, change `name` in `pyproject.toml` and the README commands (the tests will tell you what
    still uses the old name), and the `url:` lines of the environments in `release.yml`. (The name `pycode` itself is taken on PyPI.)
 2. **Create accounts** on PyPI and TestPyPI (they are separate), with two-factor authentication.
@@ -45,8 +45,8 @@ PyPI never lets you upload the same version twice, even after deleting it, so a 
 ## Installing a pre-release
 
 ```bash
-pipx install --pip-args="--pre" pycode-agent
-python -m pip install --pre pycode-agent
+pipx install --pip-args="--pre" pycode-terminal-agent
+python -m pip install --pre pycode-terminal-agent
 # from TestPyPI (dependencies come from PyPI):
-python -m pip install --pre --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ pycode-agent
+python -m pip install --pre --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ pycode-terminal-agent
 ```

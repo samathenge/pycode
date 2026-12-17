@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 # The PyPI *distribution* name lives here and nowhere else (README, workflows and tests read it from this file).
 # "pycode" is taken on PyPI by an unrelated project, so this is a placeholder until the name is confirmed free.
 # The command (`pycode`) and the import package (`pycode`) do not change.
-name = "pycode-agent"
+name = "pycode-terminal-agent"
 dynamic = ["version"]
 description = "A Claude Code-style terminal coding agent for any OpenAI-compatible API or local model"
 readme = "README.md"

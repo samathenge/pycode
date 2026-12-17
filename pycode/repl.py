@@ -63,6 +63,7 @@ HELP = """[bold]Commands[/]
   "usage_line" (false = no per-turn token line), "pricing" {"input_per_million": n, "output_per_million": n} (your own prices; shows cost).
   Ctrl+C interrupts a turn. pycode -p "..." --output-format json|stream-json prints JSON for scripts.
 [dim]Input line: Enter sends; Alt+Enter or Ctrl+J adds a line (or end a line with \\); Up/Down and Ctrl+R browse history; / and @ complete (Tab opens the list);
+On Windows Ctrl+V and right-click paste (Ctrl+Shift+V is handled by Windows Terminal itself).
 Ctrl+C clears the line (twice on an empty line exits); Ctrl+D on an empty line exits. History is never kept for lines that look like secrets.[/]
 [dim]Ctrl-C interrupts the current turn. Mention files with @path (or @"a path with spaces") to include them in your message.
 Start a line with "# " to save a note to your PYCODE.md. Rules: bash(<pattern>), edit_file(<path pattern>), or just a tool name.[/]"""

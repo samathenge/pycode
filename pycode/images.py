@@ -111,7 +111,7 @@ def _downscale(data, mime, name):
         from PIL import Image as PILImage
     except ImportError:
         raise ToolError(f"{name} is {size_label(len(data))}, over the {MAX_IMAGE_BYTES // (1024 * 1024)} MB limit. "
-                        'Install Pillow to shrink it automatically: python -m pip install "pycode[images]"; or resize it yourself.')
+                        'Install Pillow to shrink it automatically: python -m pip install "pycode-terminal-agent[images]"; or resize it yourself.')
     try:
         img = PILImage.open(io.BytesIO(data))
         img.load()

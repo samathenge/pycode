@@ -6,7 +6,7 @@ when_to_use: Use when the user wants a new slide deck as a .pptx file, or a chan
 # PowerPoint presentations (.pptx)
 
 1. Check the library first: run `python -c "import pptx"` with bash. If it fails, tell the user and give this exact command:
-   `python -m pip install "pycode[office]"`. Do not install anything without asking.
+   `python -m pip install "pycode-terminal-agent[office]"`. Do not install anything without asking.
 2. Plan the slides briefly (title, then one idea per slide). Write a short Python script with `write_file` (for example
    `make_deck.py`) using `python-pptx`: `Presentation()`, `prs.slide_layouts[...]`, `prs.slides.add_slide(layout)`, fill the title and
    body placeholders, then `prs.save("name.pptx")`. Keep text short. Windows PowerShell has no heredocs, so always write the script

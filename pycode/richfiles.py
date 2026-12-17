@@ -60,7 +60,7 @@ def _import(kind):
         return __import__(module)
     except ImportError:
         ext = {"pdf": ".pdf", "docx": ".docx", "xlsx": ".xlsx", "pptx": ".pptx"}[kind]
-        raise ToolError(f'Reading {ext} files needs {pkg}. Install it with: python -m pip install "pycode[{EXTRA[kind]}]"')
+        raise ToolError(f'Reading {ext} files needs {pkg}. Install it with: python -m pip install "pycode-terminal-agent[{EXTRA[kind]}]"')
 
 
 # -- page ranges ---------------------------------------------------------------------------

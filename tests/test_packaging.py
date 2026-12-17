@@ -295,6 +295,6 @@ def test_ci_build_job_runs_scott_version():
 
 def test_scott_is_only_a_command_alias():
     assert not (ROOT / "scott").exists()                       # no second import package
-    assert PROJECT["name"] == "pycode-agent"
+    assert PROJECT["name"] == DIST_NAME != "scott"
     assert PYPROJECT["tool"]["setuptools"]["packages"] == ["pycode"]
     assert "`scott`" in README and "use `pycode`" in README

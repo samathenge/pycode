@@ -5,11 +5,22 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+## [0.4.0b16]
+
+### Fixed
+- **Windows: Ctrl+V (and Shift+Insert) now paste into the prompt.** A multi-line paste stays one prompt and is not sent.
+- **Windows: resizing the window** redraws the prompt from the cursor row (`"resize_redraw": false` turns this off), and less
+  blank space is reserved for the completion menu, so the status line stays closer to the prompt.
+
+### Changed
+- The PyPI distribution is renamed to `pycode-terminal-agent`. The commands, the import package and config folders are unchanged.
+  Install hints now say `pip install "pycode-terminal-agent[...]"`.
+
 ## [0.4.0b15]
 
 ### Added
 - **`scott` command alias.** Typing `scott` now starts the same program as `pycode` (same options, same `~/.pycode` and `.pycode/` folders).
-  Nothing is renamed: the package, the distribution (`pycode-agent`) and all help text stay `pycode`.
+  Nothing is renamed: the package, the distribution (`pycode-terminal-agent`) and all help text stay `pycode`.
 
 ## [0.4.0b14]
 
@@ -26,7 +37,7 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ### Added
 - `pycode --version` prints `pycode <version>` and exits.
-- Packaging for PyPI: the distribution is named `pycode-agent` (a placeholder until the name is confirmed free; the command and the
+- Packaging for PyPI: the distribution is named `pycode-terminal-agent` (a placeholder until the name is confirmed free; the command and the
   import package are still `pycode`), SPDX license metadata, classifiers, project URLs, a `release` extra, `MANIFEST.in`.
 - GitHub Actions: `ci.yml` (tests on Linux and Windows, Python 3.10, 3.12 and 3.14, plus a build-and-install check) and `release.yml`
   (tag `v<version>` publishes to PyPI by Trusted Publishing and creates a GitHub Release; a manual run publishes to TestPyPI).
@@ -38,11 +49,11 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 ### Changed
 - The minimum Python version is now **3.10** (it was declared as 3.9). On 3.9 two `web_fetch` timeout tests fail, because the code
   catches `TimeoutError`, which is not the socket timeout type before 3.10.
-- The README install instructions use the distribution name `pycode-agent`.
+- The README install instructions use the distribution name `pycode-terminal-agent`.
 
 ### Known issues
-- Some built-in messages and the bundled `docx`/`xlsx`/`pptx` skills still tell you to install `pycode[office]` (or `[pdf]`, `[images]`).
-  The extra names are right; the distribution name to use is `pycode-agent`.
+- Some built-in messages and the bundled `docx`/`xlsx`/`pptx` skills still tell you to install `pycode-terminal-agent[office]` (or `[pdf]`, `[images]`).
+  The extra names are right; the distribution name to use is `pycode-terminal-agent`.
 
 ## [0.4.0 betas]
 
@@ -60,7 +71,7 @@ Condensed from the README; the individual beta builds are not listed separately.
 - **Skills:** local `SKILL.md` skills (project, user, `.claude`, bundled `docx`, `xlsx`, `pptx`) and `/skill install`, `update` and `remove`.
 - **MCP servers:** configured per user, project or local scope, started only after you trust them.
 - **Sessions:** saved conversations with `--continue`, `--resume`, `/sessions`, and `--no-session`.
-- **Working context:** `@file` references, images with `/vision`, PDF, notebook and Office files (`pycode[pdf]`, `[office]`, `[images]`),
+- **Working context:** `@file` references, images with `/vision`, PDF, notebook and Office files (`pycode-terminal-agent[pdf]`, `[office]`, `[images]`),
   `PYCODE.md` memory files, git awareness, context compaction, checkpoints and `/undo`.
 - **Customisation:** settings files compatible with Claude Code's formats, custom slash commands, hooks.
 - **Trust model:** permission modes (`ask`, `edits`, `auto`, `plan`), allow/deny/ask rules, trust prompts for project hooks and allow
