@@ -304,11 +304,13 @@ TOOLS = {
                     {"path": S}, ["path"])),
     "todo_write": (t_todo_write, _fn("todo_write",
                    "Create or update your to-do list for the current task. Send the FULL list every time: a list of "
-                   "{content, status} with status pending, in_progress or completed. Use it for tasks with 3 or more steps; "
-                   "keep one item in_progress; mark an item completed only when it is really done.",
+                   "{content, status} with status pending, in_progress, completed or blocked. Use it for tasks with 3 or more steps; "
+                   "keep one item in_progress; mark an item completed only when it is really done. Optional: give items a short unique "
+                   "'id' and a 'depends_on' list of ids. An item whose dependencies are not all completed is shown as blocked.",
                    {"todos": {"type": "array", "description": "the complete list",
                               "items": {"type": "object",
-                                        "properties": {"content": S, "status": {"type": "string", "enum": list(todolist.STATUSES)}},
+                                        "properties": {"content": S, "status": {"type": "string", "enum": list(todolist.STATUSES)},
+                                                       "id": S, "depends_on": {"type": "array", "items": S}},
                                         "required": ["content", "status"]}}}, ["todos"])),
     "web_fetch": (t_web_fetch, _fn("web_fetch",
                   "Fetch one web page (http/https) and return its text. HTML is converted to readable text with links kept. Needs the "
@@ -330,6 +332,7 @@ TOOLS = {
              "(any tool the current mode allows), or the name of a user-defined agent shown by /agents.",
              {"description": {"type": "string", "description": "3-6 words naming the job"},
               "prompt": {"type": "string", "description": "the complete instructions for the subagent"},
+              "context": {"type": "string", "description": "optional: what you already found (files, facts, decisions) so the subagent does not rediscover it"},
               "agent": {"type": "string", "description": "explore (default), general, or a user-defined agent"}},
              ["description", "prompt"])),
     "skill": (t_skill, _fn("skill",

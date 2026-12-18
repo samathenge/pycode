@@ -517,8 +517,10 @@ class InputLine:
             return []
 
     def _install_resize_handler(self):
-        """Windows re-wraps printed text on resize, so the renderer's remembered cursor position can be wrong, and moving
-        up by it could overwrite output. Redraw from the current cursor row instead. Best effort: never raises."""
+        """Windows re-wraps printed text on resize, so the renderer's remembered cursor position can be wrong.
+        Erase the prompt's own rows (the renderer knows how tall it drew itself), then redraw from its top:
+        clearing only from the cursor row down leaves the rows above it behind, which is what scatters the
+        screen. Best effort: never raises."""
         try:
             app = self.session.app
             original = app._on_resize
@@ -527,12 +529,7 @@ class InputLine:
                 try:
                     if not app.is_running or app.is_done:
                         return
-                    out = app.output
-                    out.write_raw("\r")
-                    out.flush()
-                    out.erase_down()
-                    out.flush()
-                    app.renderer.reset(leave_alternate_screen=False)
+                    app.renderer.erase(leave_alternate_screen=False)   # up by the prompt height, clear down, reset
                     app._request_absolute_cursor_position()
                     app._redraw()
                 except Exception:

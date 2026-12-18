@@ -162,10 +162,10 @@ def test_resize_while_prompting(agent, monkeypatch, fail):
 
         def resize():
             if fail:                                  # our redraw breaks: the prompt must stay usable
-                app.output.erase_down = lambda: (_ for _ in ()).throw(OSError())
+                app.renderer.erase = lambda **kw: (_ for _ in ()).throw(OSError())
             app._on_resize()
             seen.append(True)
-            app.output.__dict__.pop("erase_down", None)
+            app.renderer.__dict__.pop("erase", None)
             inp.send_text("ok" + ENTER)
 
         def schedule():
@@ -173,6 +173,30 @@ def test_resize_while_prompting(agent, monkeypatch, fail):
 
         assert app.run(pre_run=schedule) == "ok" and seen == [True]
         app._on_resize()                              # after the prompt has ended: does nothing, raises nothing
+
+
+def test_resize_erases_the_prompt_rows_not_just_the_cursor_row(agent, monkeypatch):
+    """The prompt's own rows are erased (up by its height) before the redraw: clearing from the cursor row
+    down leaves the rows above it behind, which is what scattered the screen on Windows."""
+    with create_pipe_input() as inp:
+        il = make(agent, inp, monkeypatch, {})
+        app = il.session.app
+        calls = []
+
+        def resize():
+            real_redraw = app._redraw
+            app.renderer.erase = lambda **kw: calls.append(("erase", kw))
+            app._request_absolute_cursor_position = lambda: calls.append(("cpr",))
+            app._redraw = lambda *a, **kw: calls.append(("redraw",))
+            app._on_resize()
+            app._redraw = real_redraw          # the render on Enter is not part of what we assert
+            inp.send_text("ok" + ENTER)
+
+        def schedule():
+            app.loop.call_later(0.3, resize)
+
+        assert app.run(pre_run=schedule) == "ok"
+        assert calls == [("erase", {"leave_alternate_screen": False}), ("cpr",), ("redraw",)]
 
 
 # -- rename --------------------------------------------------------------------------------------------------------

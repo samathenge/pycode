@@ -5,6 +5,19 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Added
+- **Structured execution state.** The agent keeps the current objective, decisions, files changed and unresolved errors (bounded) next to the conversation. It is put back after every compaction, so a summary no longer loses *why* work was done, and it is saved with the session (resumed with it, shown by `/context` and in the `/resume` list as `goal:`).
+- **Checkpoints survive a restart.** Each session's checkpoint folder now keeps a manifest (`turns.json`), so a new run still lists earlier prompts in `/checkpoints` and `/undo` can roll back the newest change made in an earlier run.
+- **To-do items can depend on each other.** `todo_write` items accept an optional `id` and `depends_on` (list of ids): an item whose dependencies are not all completed is shown as blocked (`[~]`, with what it waits on) and counted as blocked in the tool's reply, which also names the next ready item. Duplicate ids, unknown or self dependencies, dependency cycles, and marking a blocked item completed/in_progress are rejected with an explanation. Lists without ids work as before.
+- **Verification pass after code changes.** When a turn changed code files, the agent now checks them before the turn ends: Python files are compiled (and the project's `pytest` run when a tests folder exists), JavaScript with `node --check`, TypeScript with `tsc --noEmit`, Go with `go build ./...`, Rust with `cargo check`, C/C++ with a syntax-only compile. Only tools that are installed are used (the rest are reported as skipped). The results are printed and the model sees them on its next prompt, so it can fix failures instead of claiming success. Off with `--no-verify` or `"verify": false` in config.json.
+- **Richer delegation handoffs.** A subagent's prompt now ends with a short handoff block built from the main agent's execution state (objective, recent decisions, files already changed, known errors) and its open to-do items, plus an optional `context` argument on the `task` tool for facts the parent already found. The subagent still gets none of the parent's conversation, so isolation is unchanged.
+- **Capability metadata for agents.** An agent file may carry a `capabilities:` frontmatter line (a comma list, e.g. `capabilities: code_review, debugging`), shown by `/agents`. It is descriptive only: it does not change what an agent may do, and agents without it work as before.
+- **Session metrics and `/metrics`.** Each turn's input/output tokens, duration and cost are kept for the session; `/metrics` shows totals, averages, the slowest turn and the last ten turns (cost needs `"pricing"` in config.json, and is never shown for estimated counts). Kept in `pycode/metrics.py`.
+- **Prompt-cache awareness.** Usage that reports cached prompt tokens (OpenAI-compatible `prompt_tokens_details.cached_tokens`, Anthropic `cache_read_input_tokens`, Gemini `cached_content_token_count`) is tracked separately: `/metrics` shows how much of the input was reused, how many calls were served from cache, and the money the cache saved. A new `"cache_discount"` config key (what a cached input token costs as a fraction of a normal one, e.g. `0.1`) makes the session cost reflect the cache instead of charging cached tokens at full price. The system prompt is left untouched between turns, so the cached prefix survives an ordinary conversation.
+
+### Fixed
+- **Windows: the screen is no longer scattered when the window is resized.** The prompt's own rows are erased (up by its height) before it is redrawn, instead of clearing only from the cursor row down, which left the rows above it behind at the old width.
+
 ### Changed
 - GitHub Actions in the CI and release workflows are pinned to commit SHAs (checkout v7, setup-python v7, upload-artifact v7, download-artifact v8, pypi-publish v1.14.3); a test enforces it.
 
@@ -90,3 +103,4 @@ Condensed from the README; the individual beta builds are not listed separately.
 
 [Unreleased]: https://github.com/samathenge/pycode/compare/v0.4.0b13...HEAD
 [0.4.0b13]: https://github.com/samathenge/pycode/releases/tag/v0.4.0b13
+

@@ -32,12 +32,15 @@ class SessionInfo:
         self.count = len(data.get("messages", []))
         self.model = data.get("model", "")
         self.provider = data.get("provider", "")
+        self.execution_state = data.get("execution_state") if isinstance(data.get("execution_state"), dict) else None
 
     def label(self):
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.updated or self.created))
         first = " ".join(str(self.first_prompt).split())
         first = first if len(first) <= 60 else first[:57] + "..."
-        return f"{when}  {self.count:>3} msgs  {first or '(no prompt)'}"
+        objective = " ".join(str((self.execution_state or {}).get("objective") or "").split())
+        goal = f"  goal: {objective[:60]}" if objective and objective != first else ""
+        return f"{when}  {self.count:>3} msgs  {first or '(no prompt)'}{goal}"
 
 
 class SessionStore:
@@ -53,11 +56,13 @@ class SessionStore:
         return self.dir / f"{sid}.json"
 
     # -- writing ------------------------------------------------------------------------
-    def save(self, sid, messages, provider, model, todos, first_prompt, created=None):
+    def save(self, sid, messages, provider, model, todos, first_prompt, created=None, execution_state=None):
         """Write the session atomically. `messages` must not include the system prompt."""
         data = {"version": VERSION, "id": sid, "created": created or time.time(), "updated": time.time(),
                 "cwd": str(self.root), "provider": provider, "model": model, "first_prompt": first_prompt,
                 "todos": todos, "messages": images.strip_for_save(messages)}
+        if execution_state:
+            data["execution_state"] = execution_state
         target = self.path(sid)
         tmp = target.with_suffix(".tmp")
         write_json_private(tmp, data)

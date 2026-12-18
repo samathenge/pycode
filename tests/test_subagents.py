@@ -54,7 +54,13 @@ def test_explore_is_read_only_and_reports_back(agent, server, ws):
     agent.run_turn("where is x?")
     sub_req = server.requests[1]
     assert names(sub_req) == RO
-    assert "read-only research subagent" in sub_req["messages"][0]["content"] and sub_req["messages"][1] == {"role": "user", "content": "find x"}
+    assert "read-only research subagent" in sub_req["messages"][0]["content"]
+    first = sub_req["messages"][1]
+    assert first["role"] == "user" and first["content"].startswith("find x")
+    # the prompt is followed only by the short handoff block (objective + facts), never the parent's conversation
+    rest = first["content"][len("find x"):]
+    assert rest.startswith("\n\n[Handoff from the main agent") and "where is x?" in rest
+    assert len(sub_req["messages"]) == 2
     result = tool_msgs(server.requests[-1])[-1]
     assert result.startswith("[subagent 'explore' finished: 1 tool call(s) (grep x1), 2 model step(s)]") and "x is in a.py:1" in result
 
@@ -613,3 +619,49 @@ def test_tool_choice_is_not_sent_in_normal_steps(agent, server):
     server.script = [task("go"), {"text": "r"}, {"text": "ok"}]
     agent.run_turn("go")
     assert all("tool_choice" not in r for r in server.requests)
+
+
+# -- handoffs ---------------------------------------------------------------------------------------------
+def test_handoff_carries_objective_todos_and_files(agent, server, ws):
+    agent.execution_state["decisions"] = ["use a tokenizer"]
+    agent.execution_state["modified_files"] = ["parser.py"]
+    agent.ws.todos = [{"content": "write tests", "status": "pending", "id": "t1"},
+                      {"content": "read parser", "status": "completed"}]
+    server.script = [task("look at parser.py", "explore"), {"text": "done"}, {"text": "ok"}]
+    agent.run_turn("fix the parser")
+    sent = server.requests[1]["messages"][1]["content"]
+    assert "Main agent's objective: fix the parser" in sent
+    assert "use a tokenizer" in sent and "parser.py" in sent
+    assert "t1 write tests (pending)" in sent and "read parser" not in sent
+
+
+def test_handoff_includes_extra_context_and_skips_empty(agent, server):
+    server.script = [{"tool_calls": [{"name": "task", "args": {"description": "d", "prompt": "p", "context": "a.py has the bug"}}]},
+                     {"text": "done"}, {"text": "ok"}]
+    agent.run_turn("go")
+    assert "Context from the main agent: a.py has the bug" in server.requests[1]["messages"][1]["content"]
+
+    from pycode import subagent
+    from pycode.agent import Agent
+    bare = object.__new__(Agent)     # no execution state, no ws.todos
+    bare.ws = type("W", (), {"todos": []})()
+    assert subagent.build_handoff(bare) == ""
+
+
+# -- capability metadata ----------------------------------------------------------------------------------
+def test_capabilities_are_parsed_and_shown(ws, capsys):
+    put_agent(ws, "reviewer.md", "---\ndescription: Reviews code\ncapabilities: code_review, debugging\ntools: read_file\n---\nbody", scope="user")
+    found, _ = agents.discover(ws.root)
+    assert found["reviewer"].capabilities == ["code_review", "debugging"]
+    from pycode.repl import agents_listing
+    from pycode import ui
+    agent = type("A", (), {"ws": ws})()
+    agents_listing(agent)
+    out = capsys.readouterr().out
+    assert "capabilities: code_review, debugging" in out
+
+
+def test_capabilities_default_to_empty(ws):
+    put_agent(ws, "plain.md", "---\ndescription: d\n---\nbody", scope="user")
+    found, _ = agents.discover(ws.root)
+    assert found["plain"].capabilities == () and found["explore"].capabilities == ()

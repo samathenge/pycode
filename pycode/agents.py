@@ -8,6 +8,7 @@ A user-defined agent is a markdown file whose body is the subagent's system prom
     tools: read_file, grep      (comma list or YAML list; Claude Code names like Read, Grep, Bash also work; * = every tool)
     model: some-model-name      (optional; same provider as the main agent; inherit/sonnet/opus/haiku mean "use the main model")
     max-steps: 12               (optional, default 15, at most 40)
+    capabilities: review, debugging   (optional tags; /agents shows them)
     ---
 
 Looked up in ~/.claude/agents, ~/.pycode/agents, <project>/.claude/agents, <project>/.pycode/agents (later wins; project beats user;
@@ -30,7 +31,8 @@ MAX_FILES, MAX_BYTES = 200, 100_000
 _MODEL_ALIASES = {"", "inherit", "sonnet", "opus", "haiku"}
 _WARNED = set()
 
-AgentDef = namedtuple("AgentDef", "name description tools prompt max_steps model scope label path digest")
+AgentDef = namedtuple("AgentDef", "name description tools prompt max_steps model scope label path digest capabilities")
+AgentDef.__new__.__defaults__ = ((),)   # capabilities: descriptive tags; new field, old callers stay valid
 
 EXPLORE_PROMPT = """You are a read-only research subagent of pycode. Your job is to find things out in this project and report back.
 Search with glob and grep, read what matters, follow references. You cannot modify anything. Work efficiently: prefer a few targeted
@@ -104,8 +106,10 @@ def _load(path, scope, label, name_hint, warnings):
         if isinstance(meta.get(key), int) and not isinstance(meta.get(key), bool):
             steps = min(max(meta[key], 1), HARD_MAX_STEPS)
     model = str(meta.get("model", "")).strip()
+    capabilities = frontmatter.as_list(meta.get("capabilities"))
     return AgentDef(name, " ".join(str(meta.get("description", "")).split())[:300], parse_tools(meta.get("tools"), warnings, label),
-                    body.strip(), steps, None if model.lower() in _MODEL_ALIASES else model, scope, label, path, settings.file_digest(path))
+                    body.strip(), steps, None if model.lower() in _MODEL_ALIASES else model, scope, label, path, settings.file_digest(path),
+                    capabilities=capabilities if capabilities else ())
 
 
 def discover(root):

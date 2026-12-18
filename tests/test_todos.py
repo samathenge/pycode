@@ -64,3 +64,65 @@ def test_bad_todo_args_return_error_to_model(agent, server):
 
 def test_system_prompt_mentions_todo_write(agent):
     assert "todo_write" in agent.messages[0]["content"]
+
+
+# -- ids, dependencies, blocked -------------------------------------------------------
+
+def test_ids_and_dependencies_are_optional_and_round_trip():
+    out = todos.normalize([{"content": "read", "status": "completed", "id": "t1"},
+                           {"content": "write", "status": "in_progress", "id": "t2", "depends_on": ["t1"]},
+                           {"content": "test", "id": "t3", "depends_on": "t2"}])
+    assert out[0] == {"content": "read", "status": "completed", "id": "t1"}
+    assert out[1]["depends_on"] == ["t1"]
+    assert out[2]["depends_on"] == ["t2"]
+    assert todos.effective(out, out[1]) == "in_progress"
+    assert todos.blocked_by(out, out[1]) == []
+    assert todos.blocked_by(out, out[2]) == ["t2"]
+    assert todos.effective(out, out[2]) == "blocked"
+
+
+def test_blocked_item_is_marked_even_if_pending(ws, capsys):
+    msg = T.t_todo_write(ws, [{"content": "scaffold", "status": "in_progress", "id": "a"},
+                              {"content": "implement", "status": "pending", "id": "b", "depends_on": ["a"]},
+                              {"content": "tests", "status": "pending", "id": "c", "depends_on": ["b"]}])
+    out = capsys.readouterr().out
+    assert "[>] a: scaffold" in out and "[~] b: implement  (blocked by a)" in out and "[~] c: tests  (blocked by b)" in out
+    assert "0 completed, 1 in progress, 0 pending, 2 blocked" in msg
+    assert "b waits on a" in msg and "c waits on b" in msg
+
+
+def test_completing_a_dependency_unblocks(ws):
+    T.t_todo_write(ws, [{"content": "a", "status": "in_progress", "id": "a"},
+                        {"content": "b", "status": "pending", "id": "b", "depends_on": ["a"]}])
+    assert todos.effective(ws.todos, ws.todos[1]) == "blocked"
+    T.t_todo_write(ws, [{"content": "a", "status": "completed", "id": "a"},
+                        {"content": "b", "status": "pending", "id": "b", "depends_on": ["a"]}])
+    assert todos.effective(ws.todos, ws.todos[1]) == "pending"
+
+
+def test_next_ready_hint_skips_blocked_items(ws, capsys):
+    msg = T.t_todo_write(ws, [{"content": "a", "status": "pending", "id": "a", "depends_on": ["b"]},
+                              {"content": "b", "status": "pending", "id": "b"},
+                              {"content": "c", "status": "pending", "id": "c"}])
+    assert "Next ready: b." in msg
+
+
+@pytest.mark.parametrize("todos_list", [
+    [{"content": "a", "status": "pending", "id": "a", "id_dup": "a"},
+     {"content": "b", "status": "pending", "id": "a"}],                                     # duplicate id
+    [{"content": "a", "status": "pending", "id": "a", "depends_on": ["nope"]}],             # unknown dependency
+    [{"content": "a", "status": "pending", "id": "a", "depends_on": ["a"]}],                # self dependency
+    [{"content": "a", "status": "pending", "id": "a", "depends_on": ["b"]},
+     {"content": "b", "status": "pending", "id": "b", "depends_on": ["a"]}],                # cycle
+    [{"content": "a", "status": "pending", "depends_on": ["b"]}],                           # depends_on without id
+    [{"content": "a", "status": "completed", "id": "a", "depends_on": ["b"]},
+     {"content": "b", "status": "pending", "id": "b"}],                                     # completed but blocked
+    [{"content": "a", "status": "pending", "id": "a b"}],                                   # id with space
+])
+def test_invalid_dependencies_rejected(todos_list):
+    with pytest.raises(ToolError):
+        todos.normalize(todos_list)
+
+
+def test_old_lists_without_ids_still_load():
+    assert todos.normalize([{"content": "x", "status": "pending"}]) == [{"content": "x", "status": "pending"}]

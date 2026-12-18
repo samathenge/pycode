@@ -10,10 +10,12 @@ import openai
 
 from . import context as ctx
 from . import agents as agents_mod
-from . import gitinfo, images, memory, mentions, skills
+from . import gitinfo, images, memory, mentions, metrics, promptcache, skills
 from . import todos as todos_mod
 from . import tools as T
 from . import render, ui
+from . import execution_state as estate
+from . import verification
 from .errors import ToolError
 from .permissions import suggest
 from .providers import make_client
@@ -30,6 +32,15 @@ _STEP_WORDS = {"read_file": ("file read", "files read"), "bash": ("command", "co
                "write_file": ("file written", "files written"), "web_fetch": ("page fetched", "pages fetched"),
                "web_search": ("web search", "web searches"), "grep": ("search", "searches"), "glob": ("search", "searches"),
                "list_dir": ("folder listed", "folders listed"), "delete_file": ("item moved to the bin", "items moved to the bin")}
+
+
+def _args_of(call):
+    """The tool call's arguments as a dict ({} if they are not valid JSON). Used to update the execution state."""
+    try:
+        args = json.loads(call.get("args") or "{}")
+        return args if isinstance(args, dict) else {}
+    except ValueError:
+        return {}
 
 
 def steps_summary(steps):
@@ -76,7 +87,7 @@ The environment above is authoritative: do not assume the machine, operating sys
 For straightforward tasks, execute immediately. For complex tasks:
 - Investigate first when needed; do not assume things about the project, machine or available information.
 - Break the work into stages and identify dependencies and risks.
-- For any task with 3 or more steps, keep a to-do list with todo_write (send the full list each time, one item in_progress, mark items completed as you finish them).
+- For any task with 3 or more steps, keep a to-do list with todo_write (send the full list each time, one item in_progress, mark items completed as you finish them). Give items a short id and depends_on when one step cannot start until another is done; blocked items are shown for you.
 - Verify important results before declaring completion.
 
 # 3. Tool Selection and Capability Awareness
@@ -231,6 +242,7 @@ class Agent:
         self._compact_noop = False
         self.debug = debug
         self.block_shell_delete = block_shell_delete
+        self.verify = True             # after a turn that changed code files, run quick checks (--no-verify / "verify": false)
         self.client = make_client(api_key, base_url, debug)
         self.skill_used = {}           # skills loaded this session, oldest first: {casefolded name: {name, text}}
         self.skill_mode_restore = None  # (mode a loaded skill set, mode before it) until the turn ends
@@ -251,6 +263,12 @@ class Agent:
         self.session_id = None
         self.session_created = None
         self.first_prompt = ""
+        self.execution_state = estate.new()        # objective, decisions, changed files, errors; survives compaction
+        self._prev_turn_over = True               # the previous turn ended: the next prompt becomes the objective
+        self.metrics = metrics.new()               # per-turn tokens, time and cost for /metrics
+        self.cache = promptcache.new()            # prompt-cache statistics (prefix fingerprint, reuse rate)
+        self._last_usage = None                  # the usage object from the last model call; used for cache reporting
+        self.cache_discount = None                # cached input price as a fraction of input price, or None (count at full price)
 
     # -- context ---------------------------------------------------------------------
     def context_tokens(self):
@@ -309,6 +327,7 @@ class Agent:
             if attempted:
                 self._summary_gate = self.context_tokens() + int(self.window * ctx.REGROW)
         self._reattach_skills()
+        self._reattach_state()
         after = self.context_tokens()
         self._compact_noop = how == "truncated" and after >= before
         if how == "truncated":
@@ -318,6 +337,16 @@ class Agent:
     def _reattach_skills(self):
         """After compaction, put the bodies of skills loaded earlier back (within a size budget) so they are not silently lost."""
         block = skills.reattach_block(self)
+        if not block or len(self.messages) < 2:
+            return
+        if self.messages[1]["role"] == "user":
+            self.messages[1] = dict(self.messages[1], content=ctx.prepend_text(self.messages[1].get("content"), block + "\n"))
+        else:
+            self.messages.insert(1, {"role": "user", "content": block})
+
+    def _reattach_state(self):
+        """After compaction, put the structured execution state back so the objective, decisions and open errors are not lost."""
+        block = estate.render(self.execution_state)
         if not block or len(self.messages) < 2:
             return
         if self.messages[1]["role"] == "user":
@@ -339,14 +368,22 @@ class Agent:
         return out
 
     def apply_output_config(self, cfg):
-        """Read the output keys of config.json: markdown, spinner, usage_line, pricing."""
+        """Read the output keys of config.json: markdown, spinner, usage_line, pricing, cache_discount."""
         self.markdown = cfg.get("markdown", True) is not False
         self.spinner = cfg.get("spinner", True) is not False
         self.usage_line = cfg.get("usage_line", True) is not False
         self.pricing = render.parse_pricing(cfg)
+        try:
+            d = float(cfg.get("cache_discount"))
+        except (TypeError, ValueError):
+            d = None
+        self.cache_discount = d if d is not None and 0 <= d <= 1 else None
 
     def session_cost(self):
-        return render.cost_of(self.pricing, self.total_in, self.total_out) if self.pricing and (self.total_in or self.total_out) else None
+        if not self.pricing or not (self.total_in or self.total_out):
+            return None
+        cost = promptcache.cost_of(self.pricing, self.total_in, self.total_out, self.cache["cached_in"], self.cache_discount)
+        return cost[0] if cost else None
 
     def _visible(self):
         """Does this agent print to the terminal? (not a subagent, not /auto quiet mode)"""
@@ -412,6 +449,7 @@ class Agent:
         if out is not None:
             out.finish()
         if usage and getattr(usage, "prompt_tokens", None):
+            self._last_usage = usage
             self.last_prompt_tokens = usage.prompt_tokens
             self.total_in += usage.prompt_tokens
             self.total_out += getattr(usage, "completion_tokens", 0) or 0
@@ -671,7 +709,7 @@ class Agent:
                 self.session_id = self.sessions.new_id()
                 self.session_created = time.time()
             self.sessions.save(self.session_id, self.messages[1:], self.provider, self.model,
-                               self.ws.todos, self.first_prompt, self.session_created)
+                               self.ws.todos, self.first_prompt, self.session_created, self.execution_state)
         except Exception as e:  # a full disk must not kill the conversation
             ui.console.print(f"[dim]Could not save the session ({escape(type(e).__name__)}).[/]")
 
@@ -693,6 +731,7 @@ class Agent:
             self.ws.todos = todos_mod.normalize(data.get("todos") or [])
         except ToolError:
             self.ws.todos = []
+        self.execution_state = estate.normalize(data.get("execution_state"))
         self.ws._known.clear()    # file reading state is not restored: the model must read before editing
         self.calib, self.last_prompt_tokens = 1.0, None
         self.session_id, self.session_created = info.id, data.get("created") or time.time()
@@ -711,16 +750,72 @@ class Agent:
         self.turn_error, self._interrupted = None, False
         self._u0 = (self.total_in, self.total_out)
         self.turn_est_in = self.turn_est_out = 0
+        started = time.monotonic()
         try:
             self._run_turn(user_text)
         finally:
             skills.end_turn(self)
+            self._prev_turn_over = True
+            self._record_metrics(user_text, time.monotonic() - started)
             self.save_session()
             if ui.quiet and self.steps:
                 ui.console.print(f"[dim]{escape(steps_summary(self.steps))} /log shows exactly what ran.[/]")
+        if self._turn_done and not self.turn_error:
+            self.verify_turn()
         self._print_usage_line()
         if self._turn_done and self.hooks and self.hooks.has("Stop"):
             self.hooks.stop()
+
+    def _record_metrics(self, user_text, seconds):
+        """Keep this turn's tokens, time and cost for /metrics (estimated counts when the provider reports no usage),
+        and note how much of the prompt the provider served from its cache."""
+        u = self._turn_usage()
+        din, dout, est = u if u is not None else (0, 0, True)
+        cached = 0 if est else promptcache.cached_tokens(self._last_usage)
+        cost = promptcache.cost_of(self.pricing, din, dout, cached, self.cache_discount)
+        metrics.record(self.metrics, user_text, din, dout, seconds, None if cost is None else cost[0])
+        promptcache.note(self.cache, self.messages, tools=self._tool_schemas(), model=self.model,
+                         prompt_tokens=din, cached=cached)
+
+    def verify_turn(self):
+        """After a turn that changed code files, run the cheapest check that proves them: syntax/compile always,
+        the project's own test or build command when a tests folder or a build file exists. Findings are printed and
+        appended to the notes, so the model sees them on its next prompt and can fix them."""
+        if not self.verify:
+            return
+        changed = self._changed_this_turn()
+        code = [p for p in changed if verification.is_code(p)]
+        if not code:
+            return
+        if not render.terminal_ok(ui.console) and ui.quiet:
+            return
+        ui.console.print(f"[dim]Checking {len(code)} changed file(s)...[/]", highlight=False)
+        results = verification.shell_checks(self.ws.root, code, self._verify_shell)
+        block = verification.format_results(results)
+        if not block:
+            return
+        failed = [r for r in results if not r["ok"]]
+        style = "red" if failed else "dim"
+        ui.console.print(f"[{style}]Verification[/]\n" + escape(block), highlight=False)
+        line = f"Verification of your last changes ({', '.join('failed' if f else 'ok' for f in failed)}, " \
+               f"{len(failed)} failed):\n{block}"
+        if failed:
+            line += "\nFix these before saying the work is done."
+        self.notes.append(line)
+
+    def _changed_this_turn(self):
+        """Project-relative paths of files written in the turn that just ended (the current checkpoint turn)."""
+        turn = self.ws.checkpoints._current or {}
+        return [self.ws.rel(p) for p in (turn.get("files") or {})]
+
+    def _verify_shell(self, cmd):
+        """Run one check command through the workspace shell. Returns (ok, combined output)."""
+        try:
+            code, out, timed_out, note = self.ws.shell.run(cmd, timeout=120)
+        except Exception as e:            # a missing tool or a dead shell is a skipped check, not a crash
+            return False, f"{type(e).__name__}: {e}"
+        text = (out or "") + (f"\n[{note}]" if note else "") + ("\n[timed out]" if timed_out else "")
+        return code == 0 and not timed_out, text.strip()
 
     def _turn_usage(self):
         """(tokens in, tokens out, estimated?) for the turn that just ended, or None if there was no model call."""
@@ -754,6 +849,9 @@ class Agent:
                 return
             hook_context = res.additional_context
         self.ws.checkpoints.begin_turn(user_text)
+        if not self.execution_state.get("objective") or self._prev_turn_over:
+            self.execution_state["objective"] = estate.clean(user_text, estate.MAX_OBJECTIVE)
+        self._prev_turn_over = False
         if not self.first_prompt:
             self.first_prompt = " ".join(user_text.split())[:200]
         expanded, warnings, imgs = mentions.expand_ex(self.ws, user_text, vision=self.vision)
@@ -791,7 +889,9 @@ class Agent:
                     self._turn_done = True
                     return
                 for c in calls:
-                    self.messages.append({"role": "tool", "tool_call_id": c["id"], "content": self.exec_tool(c)})
+                    result = self.exec_tool(c)
+                    estate.note_tool(self.execution_state, c["name"], _args_of(c), result)
+                    self.messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
             ui.console.print(f"[yellow]Stopped after {MAX_STEPS} steps. Send another message to continue.[/]")
             self.turn_error = f"stopped after {MAX_STEPS} steps"
         except KeyboardInterrupt:

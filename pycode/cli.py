@@ -37,6 +37,7 @@ def build_parser():
     ap.add_argument("--allow-outside", action="store_true", help="let tools touch files outside the project dir")
     ap.add_argument("--no-mcp", action="store_true", help="don't review or start any MCP servers (also: \"mcp\": false in config.json)")
     ap.add_argument("--allow-local-web", action="store_true", help="let web_fetch reach localhost and private-network addresses (link-local and cloud metadata stay blocked)")
+    ap.add_argument("--no-verify", action="store_true", help="skip the verification pass after code changes (same as 'verify': false in config.json)")
     return ap
 
 
@@ -160,6 +161,7 @@ def _run(args, cfg, out, holder):
                   window=window, window_source=window_source, debug=args.debug,
                   block_shell_delete=not cfg.get("allow_shell_delete", False))
     holder["agent"] = agent
+    agent.verify = not args.no_verify and bool(cfg.get("verify", True)) and out is None
     settle_window(agent, quiet=out is not None or bool(args.prompt))      # -p: stdout carries only the reply
     agent.apply_output_config(cfg)
     if out is not None:
