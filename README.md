@@ -542,6 +542,18 @@ If `web_fetch` says the certificate chain for a host could not be verified (cert
 
 pycode tracks how full the conversation is, using the token counts your provider reports (and an estimate when it doesn't). At 80% of the context window it asks the model to summarize the older part of the conversation and keeps the recent messages; if summarizing fails it falls back to dropping old tool output. `/context` shows usage, `/compact [what to keep]` does it on demand, and `/window <tokens>` sets the window (default 100000; 16000 for local models; or `"context_window"` / `providers.<name>.window` in the config). If the provider reports a context-length error, pycode compacts and retries. Network errors, rate limits and 5xx responses are retried automatically.
 
+### Context window
+
+pycode needs to know how many tokens your model can read at once, because it summarizes the older conversation when the context reaches 80% of that size. If the size is wrong, it summarizes too early (too small) or the server rejects the request (too large).
+
+The size comes from, in this order: `--window`, `providers.<name>.window`, `"context_window"` in `~/.pycode/config.json`, then the server itself (pycode asks the same server it chats with, when it reports a size for your model), and finally a guess: 16,000 tokens for local servers (Ollama, LM Studio, anything on `localhost`) and 100,000 otherwise. `/window <tokens>` changes it for the session, and `/window` or `/context` shows the value and where it came from.
+
+When the size is a guess, the banner says `window 16,000 (assumed)`, pycode prints one dim hint at startup, and the status line shows `ctx 93%?`. Set the real size to make these go away.
+
+A router that fronts many models (for example one local URL for a dozen models) can only be as big as its **smallest** model, so set the window to that. pycode will not guess the size of a router alias that the server does not list.
+
+If summarizing does not shrink the conversation, pycode shortens very long tool output and trims old messages instead, and waits until the context has grown by 20% of the window before it tries to summarize again (at most one summary per prompt). After a summary it aims for at most 50% of the window.
+
 ## Development
 
 ```bash
@@ -575,7 +587,7 @@ Ctrl+C during a model turn still interrupts the turn, as before. Slash commands 
 
 **Completion.** `/` at the very start lists the built-in commands, your custom commands and the skills you can invoke, each with a one-line description (new files show up without a restart). `@` completes file and folder names relative to the project folder, one folder level at a time. It leaves out `node_modules`, `.git` and other skipped folders, honours `.gitignore` in a git project, and quotes names with spaces the way `@file` expects.
 
-**Status line.** One line under the prompt: mode, estimated context use (`ctx 12%`), model, MCP servers that are ready (`mcp 2`), and the folder with its git branch. Parts are dropped on narrow windows.
+**Status line.** One line under the prompt: mode, estimated context use (`ctx 12%`, with a `?` when the context window is only a guess), model, MCP servers that are ready (`mcp 2`), and the folder with its git branch. Parts are dropped on narrow windows.
 
 **Resizing the window.** The status line sits under the prompt by design, not pinned to the bottom of the window, and the terminal re-wraps text that is already printed. On Windows pycode redraws the prompt after a resize (`"resize_redraw": false` turns that off). If resizing still garbles the display, use Windows Terminal, or set `"status_line": false`.
 

@@ -10,6 +10,7 @@ from rich.panel import Panel
 
 from . import __version__, commands, config, hooks, inputline, mcp, mcpconfig, memory, permissions, render, sessions, settings, skillinstall, skills, trust, ui
 from . import agents as agents_mod
+from . import context as ctx_mod
 from . import websearch
 from . import todos as todos_mod
 from .diagnostics import describe_error, run_checks
@@ -31,7 +32,7 @@ HELP = """[bold]Commands[/]
   /ask <rule> \\[project|local|user]     always ask first, even if an allow rule or the mode would let it through
   /context               show how full the conversation is, plus session token totals (and cost if "pricing" is set)
   /vision \\[on|off]      attach @image files to your prompts (only for vision-capable models); /vision alone shows the state
-  /window <tokens>       set the model's context size (default 100000; 16000 for local models)
+  /window <tokens>       set the model's context size and show where it came from (also: --window, providers.<name>.window or context_window in the config)
   /compact \\[focus]       summarize older conversation to free context
   /jobs                  list background jobs; /kill <id> stops one
   /models \\[filter]       list the models your provider offers
@@ -79,7 +80,8 @@ def banner(agent):
     ws = agent.ws
     ui.console.print(Panel(
         f"[bold]pycode[/] v{__version__}\nprovider [cyan]{escape(agent.provider)}[/]  model [cyan]{escape(agent.model)}[/]  "
-        f"mode [cyan]{agent.mode}[/]  shell [cyan]{escape(ws.shell.spec.label)}[/]\n"
+        f"mode [cyan]{agent.mode}[/]  shell [cyan]{escape(ws.shell.spec.label)}[/]  "
+        f"window [cyan]{agent.window:,}[/]" + (" [dim](assumed)[/]" if agent.window_source == "assumed" else "") + "\n"
         f"dir {escape(str(ws.root))}\n[dim]/help for commands[/]", border_style="cyan"))
 
 
@@ -720,12 +722,12 @@ def handle_command(agent, line):
         switch_provider(agent, rest, url, key, model)
         c.print(f"Provider: {escape(rest)}, model: {escape(model)}")
     elif cmd == "compact":
-        c.print(escape(agent.compact(focus=rest or None)))
+        c.print(escape(agent.compact(focus=rest or None, manual=True)))
     elif cmd == "context":
         i = agent.context_info()
         src = "measured from the provider" if i["measured"] else "estimated"
         c.print(f"{i['messages']} messages, about {i['tokens']:,} of {i['window']:,} tokens ({i['percent']}%), {src}. "
-                f"Auto-compacts at 80%.\nSession totals: {i['total_in']:,} tokens in, {i['total_out']:,} out "
+                f"Auto-compacts at 80%.\nContext window: {i['window']:,} tokens, {ctx_mod.describe_window(i['window_source'], agent.provider)}.\nSession totals: {i['total_in']:,} tokens in, {i['total_out']:,} out "
                 f"(only counted if the provider reports usage)."
                 + (f"\nSession cost: {render.fmt_cost(agent.session_cost())} (from your \"pricing\" setting)." if agent.session_cost() is not None else ""),
                 markup=False, highlight=False)
@@ -741,10 +743,11 @@ def handle_command(agent, line):
                 + ("" if agent.vision else "  Use /vision on only if this model accepts images."), markup=False, highlight=False)
     elif cmd == "window":
         if rest.isdigit() and int(rest) >= 1000:
-            agent.window = int(rest)
-            c.print(f"Context window: {agent.window:,} tokens", highlight=False)
+            agent.window, agent.window_source = int(rest), "command"
+            c.print(f"Context window: {agent.window:,} tokens ({ctx_mod.describe_window('command')})", highlight=False)
         else:
-            c.print(f"Context window is {agent.window:,} tokens. Change it with /window <tokens>.", highlight=False)
+            c.print(f"Context window is {agent.window:,} tokens ({ctx_mod.describe_window(agent.window_source, agent.provider)}). "
+                    "Change it with /window <tokens>.", highlight=False)
     elif cmd == "undo":
         msgs, changed = ws.checkpoints.undo_last()
         if not msgs:

@@ -220,11 +220,15 @@ class Agent:
     _interrupted = False
 
     def __init__(self, provider, model, base_url, api_key, ws, perms, mode="ask", window=100_000,
-                 debug=False, block_shell_delete=True):
+                 debug=False, block_shell_delete=True, window_source="config"):
         self.provider, self.model, self.base_url, self.api_key = provider, model, base_url, api_key
         self.ws, self.perms = ws, perms
         self.mode = mode
         self.window = int(window)
+        self.window_source = window_source   # flag | provider config | config | server | command | assumed
+        self._turn_summarized = False        # a summary was already tried in this user turn
+        self._summary_gate = 0               # no automatic summary until the context reaches this many tokens
+        self._compact_noop = False
         self.debug = debug
         self.block_shell_delete = block_shell_delete
         self.client = make_client(api_key, base_url, debug)
@@ -256,28 +260,60 @@ class Agent:
         used = self.context_tokens()
         return {"messages": len(self.messages) - 1, "tokens": used, "window": self.window,
                 "percent": round(100 * used / self.window) if self.window else 0,
+                "window_source": self.window_source, "assumed": self.window_source == "assumed",
                 "measured": self.last_prompt_tokens is not None,
                 "total_in": self.total_in, "total_out": self.total_out}
 
-    def compact(self, focus=None, quiet=False):
-        """Summarize old messages (falls back to truncation). Returns a status line."""
+    def _summary_candidate(self, focus):
+        """(new messages, summary text, replaced messages) for a summary, or None when nothing can be summarized.
+        Nothing is changed here: self.messages stays as it was until the caller accepts the result."""
+        west = self.window / max(self.calib, 0.1)          # the window in estimator units
+        split = ctx.plan_split(self.messages, west)
+        if split is None:
+            return None
+        base = ctx.prepare_tail(self.messages, split, west)
+        replaced = self.messages[1:split]
+        with ui.console.status("[dim]Summarizing earlier conversation...[/]"):
+            summary = ctx.summarize(self.client, self.model, ctx.shrink_tool_results(replaced), focus)
+        return ctx.apply_summary(base, split, summary), summary, replaced
+
+    def compact(self, focus=None, quiet=False, manual=False):
+        """Summarize old messages; if that is not allowed or does not help, shorten and trim old output instead.
+        Automatic runs try one summary per user turn and, after one that did not help, wait until the context
+        has grown by 20% of the window. /compact (manual=True) always tries once. Returns a status line."""
         before = self.context_tokens()
-        split = ctx.find_split(self.messages)
-        how = "truncated"
-        if split is not None:
+        target = int(self.window * ctx.TARGET)
+        how, attempted = None, False
+        if manual or (not self._turn_summarized and before >= self._summary_gate):
+            attempted = True
+            if not manual:
+                self._turn_summarized = True
             try:
-                with ui.console.status("[dim]Summarizing earlier conversation...[/]"):
-                    summary = ctx.summarize(self.client, self.model, self.messages[1:split], focus)
-                self.messages = ctx.apply_summary(self.messages, split, summary)
-                how = "summarized"
+                got = self._summary_candidate(focus)
+                if got is not None:
+                    cand, summary, replaced = got
+                    after = int(ctx.estimate_tokens(cand) * self.calib)
+                    drop_ok = after < before if manual else after <= before * 0.9
+                    if drop_ok and ctx.estimate_tokens([{"role": "user", "content": summary}]) <= ctx.estimate_tokens(replaced):
+                        self.messages, how = cand, "summarized"
+                        self._summary_gate = 0
+                        ctx.truncate_fallback(self.messages, target / max(self.calib, 0.1))     # aim for 50% of the window
+                    elif not quiet:
+                        ui.console.print("[dim]The summary did not make the context smaller; trimming old output instead.[/]")
             except Exception as e:
                 if not quiet:
                     ui.console.print(f"[yellow]Could not summarize ({escape(type(e).__name__)}); trimming old output instead.[/]")
-                ctx.truncate_fallback(self.messages, int(self.window * 0.6) / max(self.calib, 0.1))
-        else:
-            ctx.truncate_fallback(self.messages, int(self.window * 0.6) / max(self.calib, 0.1))
+        if how is None:
+            ctx.truncate_fallback(self.messages, target / max(self.calib, 0.1))
+            how = "truncated"
+            if attempted:
+                self._summary_gate = self.context_tokens() + int(self.window * ctx.REGROW)
         self._reattach_skills()
-        return f"Context {how}: about {before:,} -> {self.context_tokens():,} tokens."
+        after = self.context_tokens()
+        self._compact_noop = how == "truncated" and after >= before
+        if how == "truncated":
+            return f"Context shortened without a summary (old tool output trimmed): about {before:,} -> {after:,} tokens."
+        return f"Context summarized: about {before:,} -> {after:,} tokens."
 
     def _reattach_skills(self):
         """After compaction, put the bodies of skills loaded earlier back (within a size budget) so they are not silently lost."""
@@ -290,8 +326,10 @@ class Agent:
             self.messages.insert(1, {"role": "user", "content": block})
 
     def compact_if_needed(self):
-        if self.context_tokens() > self.window * 0.8:
-            ui.console.print("[dim]" + escape(self.compact()) + "[/]")
+        if self.context_tokens() > self.window * ctx.TRIGGER:
+            line = self.compact()
+            if not self._compact_noop:
+                ui.console.print("[dim]" + escape(line) + "[/]")
 
     # -- model call ---------------------------------------------------------------------
     def _tool_schemas(self):
@@ -668,6 +706,7 @@ class Agent:
 
     def run_turn(self, user_text):
         self._turn_done = False
+        self._turn_summarized = False
         self.steps = []
         self.turn_error, self._interrupted = None, False
         self._u0 = (self.total_in, self.total_out)

@@ -364,7 +364,7 @@ def test_loaded_skills_survive_compaction(agent, server, ws):
     agent.run_turn("use it")
     _fill(agent)
     server.default = {"text": "SUMMARY"}
-    agent.compact()
+    agent.compact(manual=True)
     flat = " ".join(str(m.get("content")) for m in agent.messages)
     assert "KEEP-THIS-BODY" in flat and "re-attached after compaction" in flat and "SUMMARY" in flat
     roles = [m["role"] for m in agent.messages]
@@ -377,7 +377,7 @@ def test_compaction_does_not_duplicate_a_skill_that_is_still_in_the_kept_tail(ag
     server.script = [call("keep"), {"text": "ok"}]
     agent.run_turn("use it")
     server.default = {"text": "SUMMARY"}
-    agent.compact()
+    agent.compact(manual=True)
     assert " ".join(str(m.get("content")) for m in agent.messages).count("KEEP-THIS-BODY") == 1
 
 

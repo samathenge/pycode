@@ -3,6 +3,26 @@ import json
 
 CHARS_PER_TOKEN = 3.5
 IMAGE_TOKENS = 1000          # fixed estimate per attached image (never count base64 characters)
+TOOL_LIMIT = 4000            # tool results longer than this (characters) are shortened to head + tail
+TOOL_HEAD, TOOL_TAIL = 1500, 1000
+TRIGGER = 0.8                # compact when the context passes this share of the window
+TARGET = 0.5                 # after compacting, aim for at most this share
+BIG_TAIL = 0.3               # a kept tail larger than this share of the window gets its huge tool results shortened
+REGROW = 0.2                 # after a failed summary, wait until the context grew by this share of the window
+SUMMARY_RESERVE = 1000       # rough size (tokens) assumed for a summary when planning how much to keep
+
+WINDOW_SOURCES = {
+    "flag": "set with --window",
+    "provider config": "set with providers.{provider}.window in the config",
+    "config": "set with context_window in the config",
+    "server": "reported by the server",
+    "command": "set with /window",
+    "assumed": "assumed, not known",
+}
+
+
+def describe_window(source, provider=""):
+    return WINDOW_SOURCES.get(source, source or "unknown").replace("{provider}", provider or "<name>")
 
 SUMMARY_PROMPT = """You are condensing the earlier part of a coding-assistant conversation so work can continue with less context.
 Write a compact but complete summary covering:
@@ -51,15 +71,65 @@ def estimate_tokens(messages):
     return int(sum(message_chars(m) for m in messages) / CHARS_PER_TOKEN)
 
 
+def last_user_index(messages):
+    for i in range(len(messages) - 1, 0, -1):
+        if messages[i].get("role") == "user":
+            return i
+    return None
+
+
 def find_split(messages, keep_recent=6):
     """Index where the 'kept' tail starts. messages[1:index] get summarized. None if nothing to summarize.
-    The split never lands on a tool message (that would orphan it from its assistant tool call)."""
+    The split never lands on a tool message (that would orphan it from its assistant tool call), and never
+    after the latest user message (that message always stays in the kept part)."""
     i = len(messages) - keep_recent
+    lu = last_user_index(messages)
+    if lu is not None:
+        i = min(i, lu)
     while i >= 2:
         if messages[i]["role"] in ("user", "assistant"):
             return i
         i -= 1
     return None
+
+
+def shorten_text(text, limit=TOOL_LIMIT, head=TOOL_HEAD, tail=TOOL_TAIL):
+    if len(text) <= limit:
+        return text
+    return text[:head] + f"\n[output truncated: {len(text) - head - tail:,} characters omitted]\n" + text[-tail:]
+
+
+def shrink_tool_results(messages, start=0, end=None, limit=TOOL_LIMIT):
+    """A new list in which `tool` messages in messages[start:end] with very long text keep only their head and tail.
+    Only the content of tool messages changes; roles, ids and order stay. The input list is not modified."""
+    out = list(messages)
+    for i in range(start, len(out) if end is None else min(end, len(out))):
+        m = out[i]
+        if m.get("role") == "tool" and isinstance(m.get("content"), str) and len(m["content"]) > limit:
+            out[i] = dict(m, content=shorten_text(m["content"], limit))
+    return out
+
+
+def plan_split(messages, window, keep_options=(6, 4, 3, 2)):
+    """Choose how much recent conversation to keep verbatim so a summary lands near TARGET of `window`
+    (estimator units). Prefers keeping more; returns a split index or None."""
+    best = None
+    for keep in keep_options:
+        split = find_split(messages, keep)
+        if split is None:
+            continue
+        best = split
+        tail = prepare_tail(messages, split, window)
+        if estimate_tokens(messages[:1]) + estimate_tokens(tail[split:]) + SUMMARY_RESERVE <= window * TARGET:
+            return split
+    return best
+
+
+def prepare_tail(messages, split, window):
+    """messages with the huge tool results of the kept tail shortened, when that tail alone is bigger than BIG_TAIL."""
+    if estimate_tokens(messages[split:]) > window * BIG_TAIL:
+        return shrink_tool_results(messages, split)
+    return list(messages)
 
 
 def render_transcript(msgs, per_message=1500, total=60_000):
@@ -112,15 +182,20 @@ def apply_summary(messages, split, summary):
 
 
 def truncate_fallback(messages, budget_tokens, keep_recent=6):
-    """No-LLM fallback: blank old tool output first, then drop the oldest messages."""
+    """No-LLM fallback: shorten huge tool output, blank old tool output, then drop the oldest messages.
+    Edits the list in place. The system message and the latest user message are never dropped."""
     def size():
         return estimate_tokens(messages)
-    for m in messages[1:-keep_recent]:
+    if size() <= budget_tokens:
+        return
+    messages[:] = shrink_tool_results(messages, 1)
+    for i in range(1, max(1, len(messages) - keep_recent)):
+        m = messages[i]
         if m["role"] == "tool" and len(str(m.get("content") or "")) > 300:
-            m["content"] = "[old tool output removed to save context]"
+            messages[i] = dict(m, content="[old tool output removed to save context]")
         if size() <= budget_tokens * 0.8:
             return
-    while size() > budget_tokens and len(messages) > keep_recent + 2:
+    while size() > budget_tokens and len(messages) > keep_recent + 2 and last_user_index(messages) != 1:
         del messages[1]
         while len(messages) > 1 and messages[1]["role"] == "tool":
             del messages[1]

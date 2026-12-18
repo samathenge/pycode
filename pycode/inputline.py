@@ -386,7 +386,7 @@ def _toolbar_fragments(agent, width):
         info = agent.context_info()
         if info.get("window"):
             pct = int(info.get("percent", 0))
-            parts["ctx"] = ("fg:ansired" if pct >= 90 else "fg:ansiyellow" if pct >= 75 else "", f"ctx {pct}%")
+            parts["ctx"] = ("fg:ansired" if pct >= 90 else "fg:ansiyellow" if pct >= 75 else "", f"ctx {pct}%" + ("?" if info.get("assumed") else ""))
     except Exception:
         pass
     model = str(getattr(agent, "model", "") or "")

@@ -16,7 +16,7 @@ stored anywhere. The PyPI *distribution* name is set in one place, `pyproject.to
      Environment name: `pypi` on PyPI and `testpypi` on TestPyPI.
 4. **Create two GitHub environments** (repository Settings, Environments): `pypi` and `testpypi`. On each, add yourself as a
    **required reviewer** so every publish waits for your approval. Optionally restrict `pypi` to tags matching `v*`.
-5. **Before the first real release**, pin each action in the workflows to a commit SHA (see the list in `CHANGES-0.4.0b13-packaging.md`).
+5. The actions in the workflows are pinned to commit SHAs (a test enforces it). To update one: look up the new release tag, run `git ls-remote https://github.com/<owner>/<repo>.git "refs/tags/<tag>" "refs/tags/<tag>^{}"`, use the commit SHA (the line ending in `^{}` for annotated tags), keep the `# vX.Y.Z` comment, push, and check CI. Prefer versions that are at least two weeks old.
 6. **Rehearse on TestPyPI**: Actions, Release, "Run workflow" (it publishes to TestPyPI only), approve `testpypi`, then try the install
    command below.
 

@@ -5,6 +5,17 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Changed
+- GitHub Actions in the CI and release workflows are pinned to commit SHAs (checkout v7, setup-python v7, upload-artifact v7, download-artifact v8, pypi-publish v1.14.3); a test enforces it.
+
+## [0.4.0b17]
+
+### Fixed
+- **Endless summarizing with a small assumed window.** Compaction now shortens very long tool output (head and tail kept) before summarizing, discards a summary that is larger than what it replaced or does not shrink the context by 10%, tries at most one summary per prompt, waits for 20% growth after a failed one, and aims for 50% of the window afterwards. The latest user message is never summarized away or dropped.
+
+### Added
+- The context window is looked up from the server at startup when none is configured (`GET models/<id>`, then the models list; short timeout, silent on failure). Its source (`--window`, provider config, `context_window`, server, assumed) is shown by `/window` and `/context`; the banner shows `window N`, the status line `ctx N%?` and a one-time hint when the size is only assumed.
+
 ## [0.4.0b16]
 
 ### Fixed

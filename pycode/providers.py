@@ -165,3 +165,55 @@ def resolve(provider, cfg, args, ask_key=False):
     if not model:
         sys.exit(f"No model set for '{provider}'. Pass --model or set providers.{provider}.model in {config.CONFIG_PATH}.")
     return base_url, clean_key(key), model
+
+
+# -- context window reported by the server (best effort) ------------------------------------------------
+WINDOW_KEYS = ("context_length", "context_window", "max_context_length", "max_model_len", "max_input_tokens")
+WINDOW_MIN, WINDOW_MAX = 1_000, 10_000_000
+
+
+def _window_in(obj):
+    """An integer window from one model entry (top level, then top_provider / capabilities), or None."""
+    if not isinstance(obj, dict):
+        return None
+    for holder in (obj, obj.get("top_provider"), obj.get("capabilities")):
+        if not isinstance(holder, dict):
+            continue
+        for key in WINDOW_KEYS:
+            v = holder.get(key)
+            if isinstance(v, int) and not isinstance(v, bool) and WINDOW_MIN <= v <= WINDOW_MAX:
+                return v
+    return None
+
+
+def server_context_window(client, model, total_timeout=3.0):
+    """Ask the server (same client and base URL as chat) for the model's context size: GET models/<id>, then
+    the models list. Returns an int or None. Never raises, never prints; a model missing from the list is not guessed."""
+    import time
+    from urllib.parse import quote
+    deadline = time.monotonic() + total_timeout
+
+    def get(path):
+        left = deadline - time.monotonic()
+        if left <= 0.05:
+            raise TimeoutError("lookup time is up")
+        c = client.with_options(timeout=left, max_retries=0) if hasattr(client, "with_options") else client
+        return c.get(path, cast_to=object)
+
+    try:
+        try:
+            one = get("/models/" + quote(str(model), safe="/"))
+            if isinstance(one, dict) and not isinstance(one.get("data"), list) and one.get("id", model) == model:
+                v = _window_in(one)
+                if v:
+                    return v
+        except Exception:
+            pass
+        listing = get("/models")
+        entries = listing.get("data") if isinstance(listing, dict) else listing
+        for entry in entries if isinstance(entries, list) else []:
+            if isinstance(entry, dict) and entry.get("id") == model:
+                return _window_in(entry)
+    except Exception:
+        pass
+    return None

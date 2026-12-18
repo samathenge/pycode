@@ -6,7 +6,7 @@ import sys
 from . import __version__, config, gitinfo, hooks, mcp, providers, render, sessions, ui
 from .agent import Agent
 from .permissions import PermissionManager
-from .providers import PROVIDERS, is_local_url, pick_provider, prompt_custom, resolve
+from .providers import PROVIDERS, is_local_url, pick_provider, prompt_custom, resolve, server_context_window
 from .repl import repl
 from .ui import escape
 from .workspace import Workspace
@@ -40,15 +40,36 @@ def build_parser():
     return ap
 
 
-def default_window(cfg, provider, base_url, args):
+ASSUMED_HINT = ("Context window assumed: {n:,} tokens. Set the real size with /window <tokens> "
+                "or \"context_window\" in ~/.pycode/config.json.")
+
+
+def resolve_window(cfg, provider, base_url, args):
+    """(tokens, source). Priority: --window, providers.<name>.window, context_window; else a guess by provider."""
     if args.window:
-        return args.window
+        return args.window, "flag"
     pcfg = cfg.get("providers", {}).get(provider, {})
     if pcfg.get("window"):
-        return int(pcfg["window"])
+        return int(pcfg["window"]), "provider config"
     if cfg.get("context_window"):
-        return int(cfg["context_window"])
-    return 16_000 if provider in LOCAL_PROVIDERS or is_local_url(base_url) else 100_000
+        return int(cfg["context_window"]), "config"
+    local = provider in LOCAL_PROVIDERS or is_local_url(base_url)
+    return (16_000 if local else 100_000), "assumed"
+
+
+def default_window(cfg, provider, base_url, args):
+    return resolve_window(cfg, provider, base_url, args)[0]
+
+
+def settle_window(agent, quiet=False):
+    """When no window was configured, ask the server once (best effort); else say once that the size is a guess."""
+    if agent.window_source != "assumed":
+        return
+    found = server_context_window(agent.client, agent.model)
+    if found:
+        agent.window, agent.window_source = found, "server"
+    elif not quiet:
+        ui.console.print(ASSUMED_HINT.format(n=agent.window), style="dim", markup=False, highlight=False)
 
 
 def main(argv=None):
@@ -134,10 +155,12 @@ def _run(args, cfg, out, holder):
     ws.allow_local_web = args.allow_local_web
     perms = PermissionManager(ws.root)
     mode = args.mode or cfg.get("mode", "ask")
+    window, window_source = resolve_window(cfg, provider, base_url, args)
     agent = Agent(provider, model, base_url, key, ws, perms, mode=mode,
-                  window=default_window(cfg, provider, base_url, args), debug=args.debug,
+                  window=window, window_source=window_source, debug=args.debug,
                   block_shell_delete=not cfg.get("allow_shell_delete", False))
     holder["agent"] = agent
+    settle_window(agent, quiet=out is not None or bool(args.prompt))      # -p: stdout carries only the reply
     agent.apply_output_config(cfg)
     if out is not None:
         agent.stream_output = False         # the reply goes to JSON, not to the screen

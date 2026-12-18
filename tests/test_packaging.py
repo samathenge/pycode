@@ -169,7 +169,7 @@ def test_workflow_basics(name):
             if "uses" in step:
                 action = step["uses"]
                 assert action.startswith(("actions/", "pypa/gh-action-pypi-publish@")), action
-                assert re.search(r"@(v\d+|release/v\d+)$", action), action        # an exact major tag
+                assert re.search(r"@[0-9a-f]{40}$", action), action               # pinned to a full commit SHA
             run = step.get("run", "")
             assert "${{ github.event" not in run, (job_name, step.get("name"))
             assert "${{ github." not in run and "${{ matrix." not in run, (job_name, step.get("name"))      # use env: instead
@@ -200,7 +200,7 @@ def test_release_triggers_and_publish_conditions():
     assert jobs["publish-pypi"]["if"] == "github.event_name == 'push' && github.ref_type == 'tag'"
     assert jobs["publish-pypi"]["environment"]["name"] == "pypi"
     last = jobs["publish-pypi"]["steps"][-1]
-    assert last["uses"] == "pypa/gh-action-pypi-publish@release/v1" and last["with"]["attestations"] is True
+    assert last["uses"].startswith("pypa/gh-action-pypi-publish@") and last["with"]["attestations"] is True
     assert "repository-url" not in last["with"]
     assert jobs["github-release"]["if"] == "github.event_name == 'push' && github.ref_type == 'tag'" and jobs["github-release"]["needs"] == "publish-pypi"
     for j in ("publish-testpypi", "publish-pypi"):
@@ -298,3 +298,16 @@ def test_scott_is_only_a_command_alias():
     assert PROJECT["name"] == DIST_NAME != "scott"
     assert PYPROJECT["tool"]["setuptools"]["packages"] == ["pycode"]
     assert "`scott`" in README and "use `pycode`" in README
+
+
+def test_every_action_is_pinned_to_a_full_commit_sha():
+    """A moving tag (v4, release/v1) can be re-pointed at attacker code; the publish job holds the PyPI identity."""
+    import re
+    import pathlib
+    for wf in pathlib.Path(".github/workflows").glob("*.yml"):
+        for n, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), 1):
+            m = re.match(r"\s*(?:- )?uses:\s*(\S+)(.*)$", line)
+            if not m or m.group(1).startswith("./"):
+                continue
+            assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", m.group(1)), f"{wf.name}:{n}: {m.group(1)} is not pinned to a commit SHA"
+            assert re.search(r"#\s*v\d+\.\d+\.\d+", m.group(2)), f"{wf.name}:{n}: add the version as a trailing comment (# vX.Y.Z)"
