@@ -7,10 +7,13 @@ What is checked depends on the file type:
 - C/C++:      `gcc -fsyntax-only` / `clang++ -fsyntax-only` on the changed file when a compiler is installed.
 
 Only checks whose tool is actually installed run: a missing tool is reported as skipped, never as a failure.
-The shell command goes through the workspace's shell, so the same permission rules apply as for the model's own commands.
+Every external command (pytest, node, tsc, go, cargo, gcc) is run as an ordinary `bash` tool call by the agent, so the
+permission modes, allow/ask/deny rules, hooks and the /log record apply exactly as for the model's own commands; a refused
+or declined command is reported as skipped, never as a failure. Only the Python syntax check runs in-process (compile()
+only parses; it never executes the file). File names with shell-special characters are not passed to a shell at all.
 """
+import re
 import shutil
-import sys
 from pathlib import Path
 
 PY_EXT = {".py"}
@@ -23,6 +26,13 @@ CPP_EXT = {".cc", ".cpp", ".cxx", ".hpp", ".hh"}
 CODE_EXT = PY_EXT | JS_EXT | TS_EXT | GO_EXT | RUST_EXT | C_EXT | CPP_EXT
 MAX_FILES = 20
 OUTPUT_CAP = 3000
+# a name that is safe inside a double-quoted shell argument (PowerShell and POSIX): no quote, $, backtick, ;, &, |, <, >,
+# parentheses, newline, and no leading '-' (it would read as an option)
+SAFE_NAME = re.compile(r"^[\w./\\][\w .\\/:@+=,-]*$")
+
+
+def safe_name(f):
+    return bool(SAFE_NAME.match(str(f)))
 
 
 def is_code(path):
@@ -57,8 +67,8 @@ def python_check(root, files):
             lines.append(f"{p.name}:{e.lineno}: {e.msg}")
         except (OSError, UnicodeDecodeError):
             continue                   # not readable as Python source: nothing to prove
-        except ValueError as e:        # e.g. a null byte
-            bad.append(f"{p}: {e}")
+        except (ValueError, RecursionError, MemoryError) as e:     # e.g. a null byte, or absurdly nested source
+            bad.append(f"{p}: {type(e).__name__}")
     if bad:
         return "syntax", False, "\n".join(lines), False
     has_tests = any((Path(root) / d).is_dir() for d in ("tests", "test"))
@@ -68,8 +78,12 @@ def python_check(root, files):
 
 
 def pytest_command(root):
-    mode = "-q"
-    return f'{sys.executable} -m pytest {mode}'
+    """`python -m pytest -q` with the interpreter found on PATH (the project's own, not the one pycode runs in), or None."""
+    py = _which("python", "python3")
+    if not py:
+        return None
+    name = re.sub(r"\.(exe|bat|cmd)$", "", re.split(r"[\\/]", py)[-1], flags=re.I)      # a bare command name: no path, no spaces to quote
+    return f"{name} -m pytest -q"
 
 
 def shell_checks(root, files, shell_run):
@@ -82,53 +96,72 @@ def shell_checks(root, files, shell_run):
     def add(label, ok, text, skipped=False):
         out.append({"label": label, "ok": ok, "output": _cap(text), "skipped": skipped})
 
+    def run(cmd):
+        """(ok, text). ok is None when the command was not run (refused by a rule, a hook or the user): a skipped check."""
+        return shell_run(cmd)
+
     if "python" in langs:
         r = python_check(root, files)
         if r is not None:
             add(r[0], r[1], r[2], r[3])
         else:
-            ok, text = shell_run(pytest_command(root))
-            add("pytest", ok, text)
+            cmd = pytest_command(root)
+            if cmd is None:
+                add("pytest", True, "python is not installed on PATH", True)
+            else:
+                ok, text = run(cmd)
+                if ok is None:
+                    add("pytest", True, text, True)
+                elif not ok and "No module named pytest" in text:
+                    add("pytest", True, "pytest is not installed for the python on PATH", True)
+                else:
+                    add("pytest", ok, text)
     if "javascript" in langs or "typescript" in langs:
-        js = [f for f in files if Path(f).suffix.lower() in JS_EXT][:MAX_FILES]
+        js = [f for f in files if Path(f).suffix.lower() in JS_EXT and safe_name(f)][:MAX_FILES]
         ts = [f for f in files if Path(f).suffix.lower() in TS_EXT][:MAX_FILES]
         node = _which("node")
         if js and node:
-            bad = []
+            bad, not_run = [], None
             for f in js:
-                ok, text = shell_run(f'node --check "{f}"')
+                ok, text = run(f'node --check "{f}"')
+                if ok is None:
+                    not_run = text
+                    break
                 if not ok:
                     bad.append(f"{f}: {text}")
-            add("node --check", not bad, "\n".join(bad) or f"{len(js)} file(s) parsed")
+            if not_run is not None:
+                add("node --check", True, not_run, True)
+            else:
+                add("node --check", not bad, "\n".join(bad) or f"{len(js)} file(s) parsed")
         elif js:
             add("node --check", True, "node is not installed", True)
         tsc = _which("tsc")
         if ts and tsc:
-            ok, text = shell_run("tsc --noEmit")
-            add("tsc --noEmit", ok, text)
+            ok, text = run("tsc --noEmit")
+            add("tsc --noEmit", True if ok is None else ok, text, ok is None)
         elif ts:
             add("tsc --noEmit", True, "tsc is not installed", True)
     if "go" in langs:
         if (root / "go.mod").is_file() and _which("go"):
-            ok, text = shell_run("go build ./...")
-            add("go build", ok, text)
+            ok, text = run("go build ./...")
+            add("go build", True if ok is None else ok, text, ok is None)
         else:
             add("go build", True, "no go.mod at the project root or go is not installed", True)
     if "rust" in langs:
         if (root / "Cargo.toml").is_file() and _which("cargo"):
-            ok, text = shell_run("cargo check --quiet")
-            add("cargo check", ok, text)
+            ok, text = run("cargo check --quiet")
+            add("cargo check", True if ok is None else ok, text, ok is None)
         else:
             add("cargo check", True, "no Cargo.toml at the project root or cargo is not installed", True)
     if "c" in langs or "c++" in langs:
-        for f in [f for f in files if Path(f).suffix.lower() in C_EXT | CPP_EXT][:5]:
+        for f in [f for f in files if Path(f).suffix.lower() in C_EXT | CPP_EXT and safe_name(f)][:5]:
             cxx = Path(f).suffix.lower() in CPP_EXT
             cc = _which("clang++" if cxx else "clang", "g++" if cxx else "gcc")
             if not cc:
                 add(f"syntax check {Path(f).name}", True, "no C/C++ compiler is installed", True)
                 continue
-            ok, text = shell_run(f'"{cc}" -fsyntax-only "{f}"')
-            add(f"compile {Path(f).name}", ok, text)
+            ok, text = run(f'"{cc}" -fsyntax-only "{f}"')
+            add(f"compile {Path(f).name}", True if ok is None else ok, text, ok is None)
     return out
 
 

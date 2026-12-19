@@ -157,7 +157,7 @@ BUILTIN_DESCRIPTIONS = {
     "mode": "set the permission mode: ask, edits, auto or plan", "plan": "read-only plan mode", "auto": "hands-off quiet mode (/auto off to leave)",
     "log": "list what the model ran", "undo": "roll back the file changes of your last prompt", "checkpoints": "list prompts that changed files",
     "permissions": "show allow/ask/deny rules", "allow": "always allow a tool or command pattern", "deny": "always block a pattern",
-    "ask": "always ask first for a pattern", "context": "show how full the conversation is", "vision": "attach @image files (vision models)",
+    "ask": "always ask first for a pattern", "context": "show how full the conversation is", "metrics": "tokens, time and cost per turn", "vision": "attach @image files (vision models)",
     "window": "set the model's context size", "compact": "summarize older conversation to free context", "jobs": "list background jobs",
     "kill": "stop a background job", "models": "list the models your provider offers", "model": "switch model (this session)",
     "provider": "switch provider (this session)", "custom": "enter your own base URL, model and key", "save": "make this provider and model your default",

@@ -1,6 +1,7 @@
 """The agent loop: stream a model reply, run tool calls (with permissions), repeat."""
 import json
 import platform
+import re
 import sys
 import time
 import uuid
@@ -781,22 +782,24 @@ class Agent:
         """After a turn that changed code files, run the cheapest check that proves them: syntax/compile always,
         the project's own test or build command when a tests folder or a build file exists. Findings are printed and
         appended to the notes, so the model sees them on its next prompt and can fix them."""
-        if not self.verify:
+        if not self.verify or not self.stream_output:          # off, or a subagent (only the main agent verifies)
             return
         changed = self._changed_this_turn()
         code = [p for p in changed if verification.is_code(p)]
         if not code:
             return
-        if not render.terminal_ok(ui.console) and ui.quiet:
+        if not render.terminal_ok(ui.console):                  # -p, pipes, JSON, CI: output stays exactly as without this feature
             return
-        ui.console.print(f"[dim]Checking {len(code)} changed file(s)...[/]", highlight=False)
+        if not ui.quiet:
+            ui.console.print(f"[dim]Checking {len(code)} changed file(s)...[/]", highlight=False)
         results = verification.shell_checks(self.ws.root, code, self._verify_shell)
         block = verification.format_results(results)
         if not block:
             return
         failed = [r for r in results if not r["ok"]]
-        style = "red" if failed else "dim"
-        ui.console.print(f"[{style}]Verification[/]\n" + escape(block), highlight=False)
+        if failed or not ui.quiet:
+            style = "red" if failed else "dim"
+            ui.console.print(f"[{style}]Verification[/]\n" + escape(block), highlight=False)
         line = f"Verification of your last changes ({', '.join('failed' if f else 'ok' for f in failed)}, " \
                f"{len(failed)} failed):\n{block}"
         if failed:
@@ -809,13 +812,19 @@ class Agent:
         return [self.ws.rel(p) for p in (turn.get("files") or {})]
 
     def _verify_shell(self, cmd):
-        """Run one check command through the workspace shell. Returns (ok, combined output)."""
+        """Run one check command as an ordinary `bash` tool call: permission mode, allow/ask/deny rules, hooks and the /log
+        record all apply, exactly as for the model's own commands. Returns (ok, output); ok is None when the command was
+        not run (refused by a rule or hook, declined by the user, no terminal to ask): that is a skipped check."""
+        call = {"id": f"verify-{len(self.steps)}", "name": "bash", "args": json.dumps({"command": cmd, "timeout": 120})}
         try:
-            code, out, timed_out, note = self.ws.shell.run(cmd, timeout=120)
-        except Exception as e:            # a missing tool or a dead shell is a skipped check, not a crash
-            return False, f"{type(e).__name__}: {e}"
-        text = (out or "") + (f"\n[{note}]" if note else "") + ("\n[timed out]" if timed_out else "")
-        return code == 0 and not timed_out, text.strip()
+            result = str(self.exec_tool(call))
+        except Exception as e:            # a dead shell is a skipped check, not a crash
+            return None, f"{type(e).__name__}: {e}"
+        first, _, rest = result.partition("\n")
+        m = re.match(r"exit code (-?\d+)", first)
+        if not m:
+            return None, result.strip()
+        return m.group(1) == "0" and "timed out" not in first, rest.strip()
 
     def _turn_usage(self):
         """(tokens in, tokens out, estimated?) for the turn that just ended, or None if there was no model call."""

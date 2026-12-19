@@ -66,7 +66,11 @@ class Checkpoints:
         try:
             files = {}
             for rel, backup in entry["files"]:
+                if backup and Path(str(backup)).name != str(backup):        # a backup is a bare file name in its session folder
+                    return None
                 path = Path(rel) if Path(rel).is_absolute() else self.root / rel
+                if not Path(rel).is_absolute() and ".." in Path(rel).parts:  # a relative path stays inside the project
+                    return None
                 files[path] = (d / backup) if backup else None
             return {"label": str(entry.get("label", "")), "ts": float(entry.get("ts", 0)),
                     "files": files, "dir": d}

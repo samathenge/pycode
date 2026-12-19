@@ -5,11 +5,13 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+## [0.4.0b18]
+
 ### Added
 - **Structured execution state.** The agent keeps the current objective, decisions, files changed and unresolved errors (bounded) next to the conversation. It is put back after every compaction, so a summary no longer loses *why* work was done, and it is saved with the session (resumed with it, shown by `/context` and in the `/resume` list as `goal:`).
 - **Checkpoints survive a restart.** Each session's checkpoint folder now keeps a manifest (`turns.json`), so a new run still lists earlier prompts in `/checkpoints` and `/undo` can roll back the newest change made in an earlier run.
 - **To-do items can depend on each other.** `todo_write` items accept an optional `id` and `depends_on` (list of ids): an item whose dependencies are not all completed is shown as blocked (`[~]`, with what it waits on) and counted as blocked in the tool's reply, which also names the next ready item. Duplicate ids, unknown or self dependencies, dependency cycles, and marking a blocked item completed/in_progress are rejected with an explanation. Lists without ids work as before.
-- **Verification pass after code changes.** When a turn changed code files, the agent now checks them before the turn ends: Python files are compiled (and the project's `pytest` run when a tests folder exists), JavaScript with `node --check`, TypeScript with `tsc --noEmit`, Go with `go build ./...`, Rust with `cargo check`, C/C++ with a syntax-only compile. Only tools that are installed are used (the rest are reported as skipped). The results are printed and the model sees them on its next prompt, so it can fix failures instead of claiming success. Off with `--no-verify` or `"verify": false` in config.json.
+- **Verification pass after code changes.** When a turn changed code files in an interactive terminal, the main agent checks them before the turn ends: Python files are compiled in-process (syntax only; nothing is executed), and the project's own checks (`pytest` when a tests folder exists, `node --check`, `tsc --noEmit`, `go build`, `cargo check`, `gcc/g++ -fsyntax-only`) run when the tool is installed. Every external command is an ordinary `bash` tool call: the permission mode, allow/ask/deny rules, hooks and `/log` apply, a refused or declined check is reported as skipped, and nothing runs in `-p`/JSON/CI output or in subagents. Failures are added to the notes so the model can fix them. Off with `--no-verify` or `"verify": false`.
 - **Richer delegation handoffs.** A subagent's prompt now ends with a short handoff block built from the main agent's execution state (objective, recent decisions, files already changed, known errors) and its open to-do items, plus an optional `context` argument on the `task` tool for facts the parent already found. The subagent still gets none of the parent's conversation, so isolation is unchanged.
 - **Capability metadata for agents.** An agent file may carry a `capabilities:` frontmatter line (a comma list, e.g. `capabilities: code_review, debugging`), shown by `/agents`. It is descriptive only: it does not change what an agent may do, and agents without it work as before.
 - **Session metrics and `/metrics`.** Each turn's input/output tokens, duration and cost are kept for the session; `/metrics` shows totals, averages, the slowest turn and the last ten turns (cost needs `"pricing"` in config.json, and is never shown for estimated counts). Kept in `pycode/metrics.py`.
@@ -17,6 +19,10 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ### Fixed
 - **Windows: the screen is no longer scattered when the window is resized.** The prompt's own rows are erased (up by its height) before it is redrawn, instead of clearing only from the cursor row down, which left the rows above it behind at the old width.
+
+### Security
+- The execution-state block that is re-inserted after compaction labels its notes and errors as quoted tool output (data, never instructions), strips control characters and keeps only a short excerpt of a failing command's output.
+- Checkpoint manifests are treated as untrusted data on disk: backup names must be bare file names and relative paths must stay inside the project.
 
 ### Changed
 - GitHub Actions in the CI and release workflows are pinned to commit SHAs (checkout v7, setup-python v7, upload-artifact v7, download-artifact v8, pypi-publish v1.14.3); a test enforces it.
