@@ -232,7 +232,10 @@ def gone(*pids, wait=5):
 def alive(pid):
     stat = f"/proc/{pid}/stat"
     if os.path.exists(stat):
-        return open(stat).read().rsplit(")", 1)[1].split()[0] != "Z"
+        try:
+            return open(stat).read().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:                                   # the process exited between the check and the read
+            return False
     if os.name == "nt":                                    # os.kill(pid, 0) would TERMINATE the process on Windows
         import ctypes
         k32 = ctypes.windll.kernel32
