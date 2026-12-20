@@ -11,6 +11,7 @@ A terminal coding agent, **inspired by Claude Code**, that works with **any Open
 
 - [Quickstart (60 seconds)](#quickstart-60-seconds)
 - [Install](#install)
+- [Updates](#updates)
 - [Run](#run)
 - [Providers](#providers)
 - [Bundled skills and extras](#bundled-skills-and-extras)
@@ -52,6 +53,15 @@ python -m pip install -e .        # installs the `pycode` command (run from the 
 ```
 
 `pycode --version` prints the installed version.
+
+## Updates
+
+pycode tells you when a newer release exists, but it never updates or installs anything by itself.
+
+- **The notice.** On an interactive start, one background check asks PyPI for `pycode-terminal-agent` (a daemon thread: it never delays the prompt). If a newer release exists, the status line shows a short yellow `update <version>` segment, and the next start prints one dim line after the banner. Nothing is shown when pycode is up to date, when the check fails, or when it is turned off.
+- **What is sent.** One plain HTTPS `GET` to `https://pypi.org/pypi/pycode-terminal-agent/json` with the headers `User-Agent: pycode/<version>` and `Accept: application/json`, using the same certificate verification as the web tools (never disabled). No keys, no identifiers, no cookies, no telemetry. The answer is cached for an hour in `~/.pycode/update-check.json` (private; it holds only a timestamp and the newest version string), and nothing from it is shown except a version number.
+- **Turning it off.** Set `"update_check": false` in `~/.pycode/config.json`, or the environment variable `PYCODE_NO_UPDATE_CHECK` (any non-empty value). There is no check with `-p`, JSON output, a non-terminal, or when `CI` is set.
+- **`/update`** shows your version and the newest one (checking now if the cache is stale), the command to run (pipx or pip, with `--pre` while you are on a pre-release) and the releases page. **`pycode --check-update`** does one check, prints one line and exits. Neither one runs the install command: that is yours to run.
 
 ## Run
 
@@ -162,7 +172,7 @@ The short version; each point links to the section that has the details and the 
 - **`/auto`**: no permission prompts and quiet output, for throwaway or version-controlled projects. Deny rules, the delete guard, hooks, read-before-edit and checkpoints still apply, and web tools run without asking. See [Hands-off mode: `/auto` and `/log`](#hands-off-mode-auto-and-log).
 - **Deleting is safe**: `delete_file` moves files to the Recycle Bin (Trash on macOS/Linux), asks first, and never falls back to a permanent delete; shell commands that look like permanent deletes are blocked (best-effort). See [Deleting files is safe](#deleting-files-is-safe).
 - **Untrusted text**: web pages, file contents and model output are treated as data, not instructions. See [Web tools](#web-tools) and [Output](#output).
-- **Privacy**: your prompts and what the model has read go to your model provider; there is no telemetry; saved sessions are plain unencrypted files. See [Network access](#network-access) and [Saved sessions](#saved-sessions).
+- **Privacy**: your prompts and what the model has read go to your model provider; there is no telemetry; saved sessions are plain unencrypted files. The only automatic network request is the PyPI update check (a version query with no identifiers), and it can be turned off. See [Updates](#updates), [Network access](#network-access) and [Saved sessions](#saved-sessions).
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
@@ -199,6 +209,8 @@ Inside each project: `.pycode/settings.json` (permission rules; may be committed
 ```
 
 Priority: command-line flags > environment variables > config file > defaults. Project settings (`<project>/.pycode/settings.json`, may be committed) currently hold permission rules only; never put keys there. Env vars are safer than putting keys in the config file or on the command line.
+
+One turn is limited to `max_steps` model/tool rounds: `"max_steps": 80` in the config, or `--max-steps 80` (the flag wins), from 5 to 200; the default is 40. It does not change a subagent's own limit.
 
 ## Tools the model gets
 
@@ -247,7 +259,7 @@ When an existing file is edited or overwritten, it is written back in the **same
 
 ### Network access
 
-pycode itself talks to exactly these places: **your model provider** (every prompt, the files and command output the model has seen, and tool results are sent there as part of the conversation), and, **only if you approve the call**, the web: `web_fetch` connects to the URL's host, `web_search` sends the query to your chosen search backend. Nothing is sent to a web host or search backend unless a web tool is approved (by you at the prompt, by a rule you added, or because you run `auto` mode, which asks about nothing). Web tools send no cookies, no credentials, and nothing from your files unless the model puts it in the URL or the query, which is why the prompt shows the full URL (and its domain) or the query before you answer. There is no telemetry. Hooks and `bash` commands you approve can of course do anything your user can do; subagents use the same provider connection and the same rules. Approved `bash` commands (such as `curl`) are not covered by the `web_fetch` protections; you approve every `bash` call.
+pycode itself talks to exactly these places: **your model provider** (every prompt, the files and command output the model has seen, and tool results are sent there as part of the conversation), and, **only if you approve the call**, the web: `web_fetch` connects to the URL's host, `web_search` sends the query to your chosen search backend. Nothing is sent to a web host or search backend unless a web tool is approved (by you at the prompt, by a rule you added, or because you run `auto` mode, which asks about nothing). Web tools send no cookies, no credentials, and nothing from your files unless the model puts it in the URL or the query, which is why the prompt shows the full URL (and its domain) or the query before you answer. The one automatic request is the update check: a plain `GET` to PyPI's JSON page for the project with only a version user agent, no identifiers and no telemetry, which you can turn off (see [Updates](#updates)). Hooks and `bash` commands you approve can of course do anything your user can do; subagents use the same provider connection and the same rules. Approved `bash` commands (such as `curl`) are not covered by the `web_fetch` protections; you approve every `bash` call.
 
 ### Plan mode
 
@@ -587,7 +599,7 @@ Ctrl+C during a model turn still interrupts the turn, as before. Slash commands 
 
 **Completion.** `/` at the very start lists the built-in commands, your custom commands and the skills you can invoke, each with a one-line description (new files show up without a restart). `@` completes file and folder names relative to the project folder, one folder level at a time. It leaves out `node_modules`, `.git` and other skipped folders, honours `.gitignore` in a git project, and quotes names with spaces the way `@file` expects.
 
-**Status line.** One line under the prompt: mode, estimated context use (`ctx 12%`, with a `?` when the context window is only a guess), model, MCP servers that are ready (`mcp 2`), and the folder with its git branch. Parts are dropped on narrow windows.
+**Status line.** One line under the prompt: mode, estimated context use (`ctx 12%`, with a `?` when the context window is only a guess), model, MCP servers that are ready (`mcp 2`), a newer version when one is known (`update 0.4.0b19`; see [Updates](#updates)), and the folder with its git branch. Parts are dropped on narrow windows; the update notice is kept longest.
 
 **Resizing the window.** The status line sits under the prompt by design, not pinned to the bottom of the window, and the terminal re-wraps text that is already printed. On Windows pycode redraws the prompt after a resize (`"resize_redraw": false` turns that off). If resizing still garbles the display, use Windows Terminal, or set `"status_line": false`.
 
@@ -667,7 +679,7 @@ same history.
 **Safety rules**
 - Nothing that is downloaded is ever run, imported or evaluated. Installing only downloads, inspects and copies files.
 - You confirm every install and update after seeing what is in it. There is no `--yes` and no setting that skips it; it also asks in `/auto` quiet mode. With `-p`, without a terminal or at end of input the answer is no, and nothing is left behind.
-- Updates are never automatic: no background checks, nothing on start. Only the commands you type run, and no tool the model can call can install, update or remove.
+- Skill updates are never automatic: only the commands you type run, and no tool the model can call can install, update or remove skills. (The separate pycode update notice only checks the PyPI version; see [Updates](#updates).)
 - Only `api.github.com` and `codeload.github.com` are contacted, with certificate checks on. Archives are checked before anything is extracted: unsafe names (`..`, absolute paths, drive letters, backslashes, NTFS streams, Windows device names, over-long paths), symlinks, case-only duplicates and zip bombs are refused. Limits: 20 MB download, 5 MB per file, 15 MB per skill, at most 100 files besides `SKILL.md`, at most 4 folders deep.
 - Deletes go to the Recycle Bin / Trash.
 

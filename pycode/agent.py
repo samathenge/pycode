@@ -22,8 +22,18 @@ from .permissions import suggest
 from .providers import make_client
 from .ui import escape
 
-MAX_STEPS = 40
+MAX_STEPS = 40                  # the default for one turn's model/tool rounds; the real limit is agent.max_steps
+MIN_STEPS, HARD_MAX_STEPS = 5, 200
 RETRY_DELAYS = (2, 5, 10)
+
+
+def resolve_max_steps(*values):
+    """The first usable limit among `values` (a flag, then the config): an int (not a bool) clamped to 5..200.
+    Anything else (0 is clamped; text, a bool, a float, None) is skipped, so the default 40 is the last resort."""
+    for v in values:
+        if isinstance(v, int) and not isinstance(v, bool):
+            return min(max(v, MIN_STEPS), HARD_MAX_STEPS)
+    return MAX_STEPS
 
 PLAN_NOTE = ("[Plan mode is ON. You can only read and search; you cannot edit files or run commands. "
              "Investigate, then call exit_plan_mode with a concrete step-by-step plan for the user to approve.]")
@@ -242,6 +252,7 @@ class Agent:
         self._summary_gate = 0               # no automatic summary until the context reaches this many tokens
         self._compact_noop = False
         self.debug = debug
+        self.max_steps = MAX_STEPS     # model/tool rounds per turn: "max_steps" in the config or --max-steps (5..200)
         self.block_shell_delete = block_shell_delete
         self.verify = True             # after a turn that changed code files, run quick checks (--no-verify / "verify": false)
         self.client = make_client(api_key, base_url, debug)
@@ -877,7 +888,7 @@ class Agent:
         self.messages.append({"role": "user", "content": content})
         overflowed = False
         try:
-            for _ in range(MAX_STEPS):
+            for _ in range(self.max_steps):
                 self.compact_if_needed()
                 try:
                     text, calls = self.chat_with_retry()
@@ -901,8 +912,10 @@ class Agent:
                     result = self.exec_tool(c)
                     estate.note_tool(self.execution_state, c["name"], _args_of(c), result)
                     self.messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
-            ui.console.print(f"[yellow]Stopped after {MAX_STEPS} steps. Send another message to continue.[/]")
-            self.turn_error = f"stopped after {MAX_STEPS} steps"
+            n = self.max_steps
+            ui.console.print(f"[yellow]Stopped after {n} steps (limit: \"max_steps\" = {n}, default {MAX_STEPS}). "
+                             f"Type \"continue\" to go on.[/]")
+            self.turn_error = f"stopped after {n} steps"
         except KeyboardInterrupt:
             self._interrupted = True
             self.turn_error = "interrupted"

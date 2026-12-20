@@ -29,7 +29,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Topic :: Software Development",
 ]
-dependencies = ["openai>=1.40", "rich>=13.0", "send2trash>=1.8", "httpx>=0.24", "prompt_toolkit>=3.0"]
+dependencies = ["openai>=1.40", "rich>=13.0", "send2trash>=1.8", "httpx>=0.24", "prompt_toolkit>=3.0", "packaging>=21"]
 
 [project.urls]
 Homepage = "https://github.com/samathenge/pycode"

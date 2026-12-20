@@ -12,7 +12,7 @@ import time
 from itertools import islice
 from pathlib import Path
 
-from . import clipboard, commands, config, gitinfo, skills, ui
+from . import clipboard, commands, config, gitinfo, skills, ui, update_check
 from .clipboard import read_clipboard_text
 
 HISTORY_LIMIT = 1000
@@ -165,7 +165,7 @@ BUILTIN_DESCRIPTIONS = {
     "init": "have the model write a PYCODE.md", "memory": "show loaded memory files", "resume": "continue an earlier conversation",
     "sessions": "list saved conversations", "commands": "list your custom commands", "skills": "list skills and their state",
     "skill": "install, update or remove a skill", "agents": "list subagents", "search": "web_search setup", "hooks": "list hooks",
-    "trust": "review and trust this project's settings", "mcp": "list and manage MCP servers",
+    "trust": "review and trust this project's settings", "mcp": "list and manage MCP servers", "update": "check for a newer pycode and how to install it",
 }
 
 
@@ -404,9 +404,12 @@ def _toolbar_fragments(agent, width):
     parts["folder"] = ("", folder)
     if branch:
         parts["branch"] = ("", f"({branch})")
+    seg = update_check.segment()
+    if seg:
+        parts["update"] = ("fg:ansiyellow", seg)            # only when a newer version is known
 
-    order = ["mode", "ctx", "model", "mcp", "folder", "branch"]
-    drop = ["branch", "folder", "mcp"]                      # least important first
+    order = ["mode", "ctx", "model", "mcp", "update", "folder", "branch"]
+    drop = ["branch", "folder", "mcp", "model", "ctx"]      # least important first: the update notice outlives them
     room = max(10, width - 1)
 
     def render(keys, model_text):
@@ -434,6 +437,13 @@ def _toolbar_fragments(agent, width):
     for d in ("model", "ctx"):                              # very narrow: the mode alone is what is left
         if size(render(keys, model_text)) > room and d in keys:
             keys.remove(d)
+    if size(render(keys, model_text)) > room and "update" in keys and "mode" in keys:
+        keys.remove("mode")                                # the update notice is kept even over the mode
+    if "update" in keys:
+        upd = parts["update"][1]
+        while size(render(keys, model_text)) > room and len(upd) > len("update"):
+            upd = upd[:-2] + "…" if not upd.endswith("…") else upd[:-2]
+            parts["update"] = (parts["update"][0], upd)     # very narrow: 'update 0.4…', never wider than the window
     return render(keys, model_text)
 
 
@@ -632,6 +642,14 @@ class InputLine:
         return kb
 
     # -- public ----------------------------------------------------------------------------------------------------
+    def invalidate(self):
+        """Redraw the prompt and its status line now (thread-safe; used when a background result arrives)."""
+        try:
+            self._tb = (0.0, None, None)
+            self.session.app.invalidate()
+        except Exception:
+            pass
+
     def ask(self):
         """One line of input (newlines kept). Raises EOFError (Ctrl+D) or KeyboardInterrupt (second Ctrl+C)."""
         self.last_ctrl_c = None

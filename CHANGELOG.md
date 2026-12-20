@@ -5,6 +5,17 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+## [0.4.0b19]
+
+### Added
+- **"A newer version is available" notice.** On an interactive start, one background check (a daemon thread; it never delays the prompt) asks PyPI for `pycode-terminal-agent` and, when a newer release exists, a yellow `update <version>` segment appears in the status line (kept even on a narrow window). The next start also prints one dim line after the banner. The result is cached for an hour in `~/.pycode/update-check.json` (private, only `checked_at` and `latest`). Only a plain GET with `User-Agent: pycode/<version>` is sent: no keys, no identifiers, no telemetry, no cookies. Off with `"update_check": false`, `PYCODE_NO_UPDATE_CHECK`, `CI`, `-p`, JSON output or a non-terminal. Pre-releases are offered only when the installed version is itself a pre-release; yanked releases are ignored.
+- **`/update`.** Shows the installed and latest version (checking now if the cache is stale), the command to run (pipx or pip, with `--pre` only for a pre-release install) and the releases page. pycode never runs that command itself.
+- **`--check-update`.** Runs the check synchronously, prints one line and exits 0 (up to date, update available, or could not check) without starting the agent.
+- **`max_steps` setting.** The per-turn limit of model/tool rounds (`MAX_STEPS` was a fixed 40) can be set with `"max_steps"` in the config or `--max-steps N` (the flag wins), accepted from 5 to 200. Invalid values fall back to 40 (or clamp into range) instead of raising. When the limit is hit the message names it, e.g. `Stopped after 80 steps (limit: "max_steps" = 80, default 40). Type "continue" to go on.` Subagents keep their own limits (default 15, at most 40).
+
+### Fixed
+- Update-check cache: an entry stamped more than 5 minutes in the future (a wrong clock once) counts as stale, so the check runs instead of waiting until that date.
+
 ## [0.4.0b18]
 
 ### Added

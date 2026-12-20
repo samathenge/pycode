@@ -3,8 +3,8 @@ import argparse
 import os
 import sys
 
-from . import __version__, config, gitinfo, hooks, mcp, providers, render, sessions, ui
-from .agent import Agent
+from . import __version__, config, gitinfo, hooks, mcp, providers, render, sessions, ui, update_check
+from .agent import Agent, resolve_max_steps
 from .permissions import PermissionManager
 from .providers import PROVIDERS, is_local_url, pick_provider, prompt_custom, resolve, server_context_window
 from .repl import repl
@@ -12,6 +12,14 @@ from .ui import escape
 from .workspace import Workspace
 
 LOCAL_PROVIDERS = ("ollama", "lmstudio")
+
+
+def _steps_flag(text):
+    """--max-steps value: an int, or None for anything that is not one (never an error; resolve_max_steps decides)."""
+    try:
+        return int(str(text).strip())
+    except ValueError:
+        return None
 
 
 def build_parser():
@@ -38,6 +46,8 @@ def build_parser():
     ap.add_argument("--no-mcp", action="store_true", help="don't review or start any MCP servers (also: \"mcp\": false in config.json)")
     ap.add_argument("--allow-local-web", action="store_true", help="let web_fetch reach localhost and private-network addresses (link-local and cloud metadata stay blocked)")
     ap.add_argument("--no-verify", action="store_true", help="skip the verification pass after code changes (same as 'verify': false in config.json)")
+    ap.add_argument("--max-steps", type=_steps_flag, metavar="N", help="model/tool rounds per turn, 5 to 200 (default 40; also: \"max_steps\" in config.json)")
+    ap.add_argument("--check-update", action="store_true", help="check PyPI for a newer pycode, print one line and exit (does not start the agent)")
     return ap
 
 
@@ -94,9 +104,26 @@ def _main(argv=None):
     args = ap.parse_args(argv)
     if args.output_format and not args.prompt:
         ap.error("--output-format only works with -p/--prompt, for example: pycode -p \"your prompt\" --output-format json")
+    if args.check_update:
+        return _check_update()
     if (args.output_format or "text") == "text":
         return _run(args, cfg, None, {})
     return _run_json(args, cfg, args.output_format)
+
+
+def _check_update():
+    """`pycode --check-update`: one live check (3 s), one line, exit code 0 in every case. The agent never starts."""
+    latest = update_check.check(force=True)
+    installed = update_check.installed_version()
+    shown = str(installed) if installed is not None else __version__
+    if latest is None:
+        ui.console.print("Could not check for updates.", markup=False, highlight=False)
+    elif installed is not None and latest > installed:
+        ui.console.print(f"Update available: {latest} (you have {shown}). Type /update for how to install it.",
+                         markup=False, highlight=False)
+    else:
+        ui.console.print(f"pycode {shown} is up to date.", markup=False, highlight=False)
+    return 0
 
 
 def _run_json(args, cfg, fmt):
@@ -160,6 +187,7 @@ def _run(args, cfg, out, holder):
     agent = Agent(provider, model, base_url, key, ws, perms, mode=mode,
                   window=window, window_source=window_source, debug=args.debug,
                   block_shell_delete=not cfg.get("allow_shell_delete", False))
+    agent.max_steps = resolve_max_steps(args.max_steps, cfg.get("max_steps"))     # the flag wins over the config
     holder["agent"] = agent
     agent.verify = not args.no_verify and bool(cfg.get("verify", True)) and out is None
     settle_window(agent, quiet=out is not None or bool(args.prompt))      # -p: stdout carries only the reply

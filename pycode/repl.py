@@ -1,5 +1,6 @@
 """The interactive prompt and its slash commands."""
 import argparse
+import sys
 
 try:
     import readline  # noqa: F401  (input history on Unix)
@@ -8,7 +9,7 @@ except ImportError:
 
 from rich.panel import Panel
 
-from . import __version__, commands, config, hooks, inputline, mcp, mcpconfig, memory, permissions, render, sessions, settings, skillinstall, skills, trust, ui
+from . import __version__, commands, config, hooks, inputline, mcp, mcpconfig, memory, permissions, render, sessions, settings, skillinstall, skills, trust, ui, update_check
 from . import agents as agents_mod
 from . import context as ctx_mod
 from . import websearch
@@ -59,6 +60,7 @@ HELP = """[bold]Commands[/]
   /trust                 review and trust this project's hooks, allow rules and MCP servers (asks once; /hooks trust does the same)
   /mcp                   list MCP servers and their state; /mcp restart <name>; /mcp tools \\[name] shows the tools a server offers
                          /mcp add <name> \\[--user|--project|--local] -- <command> \\[args]   add a server (asks before writing); /mcp remove <name>; /mcp logs <name>
+  /update                check for a newer pycode and show the command to install it (never runs it)
   /clear                 reset the conversation (starts a new saved session)
   /exit                  quit
 
@@ -77,6 +79,29 @@ def switch_provider(agent, provider, url, key, model):
     agent.provider, agent.base_url, agent.api_key, agent.model = provider, url, key, model
     agent.client = make_client(key, url, agent.debug)
     agent.vision = bool(config.load_config().get("providers", {}).get(provider, {}).get("vision"))
+
+
+def update_command(latest=None, check=None):
+    """The text /update prints: both versions, the command to run (chosen by how pycode was installed) and the releases
+    page. pycode never runs the command itself."""
+    installed = update_check.installed_version()
+    if latest is None:
+        latest = (check or update_check.check)()           # one check, 3 s timeout, cached for an hour
+    shown_installed = str(installed) if installed is not None else __version__
+    pre = bool(installed is not None and installed.is_prerelease)
+    if latest is not None and installed is not None and latest > installed:
+        lines = [f"A newer pycode is available: {latest} (you have {shown_installed})."]
+    elif latest is not None:
+        lines = [f"pycode {shown_installed} is up to date (the newest release PyPI offers you is {latest})."]
+    else:
+        lines = [f"Could not check for updates. You have pycode {shown_installed}."]
+    if "pipx" in (str(sys.prefix) + " " + str(sys.executable)).lower():
+        cmd = f'pipx upgrade --pip-args="--pre" {update_check.DIST_NAME}' if pre else f"pipx upgrade {update_check.DIST_NAME}"
+    else:
+        cmd = f"python -m pip install -U --pre {update_check.DIST_NAME}" if pre else f"python -m pip install -U {update_check.DIST_NAME}"
+    lines.append(f"To install it, run: {cmd}")
+    lines.append(f"Releases: {update_check.RELEASES_URL}")
+    return "\n".join(lines)
 
 
 def banner(agent):
@@ -98,7 +123,7 @@ def _scope_split(rest):
 BUILTIN_COMMANDS = frozenset({
     "exit", "quit", "help", "clear", "mode", "plan", "model", "models", "test", "debug", "save", "custom", "provider", "compact",
     "context", "window", "vision", "undo", "checkpoints", "permissions", "allow", "deny", "ask", "todos", "memory", "init", "resume",
-    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log", "skills", "skill", "mcp", "metrics"})
+    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log", "skills", "skill", "mcp", "metrics", "update"})
 
 
 def command_grants(agent, cmd):
@@ -848,6 +873,8 @@ def handle_command(agent, line):
         agents_listing(agent)
     elif cmd == "mcp":
         mcp_command(agent, rest)
+    elif cmd == "update":
+        c.print(update_command(), markup=False, highlight=False)     # user-only: never offered to the model as a tool
     elif cmd == "search":
         search_command(rest)
     elif cmd == "hooks":
@@ -886,11 +913,20 @@ def handle_command(agent, line):
 def repl(agent, intro=None):
     c = ui.console
     banner(agent)
+    checked = update_check.enabled()          # an interactive start that is not -p/JSON (see update_check.enabled)
+    if checked:
+        update_check.note_from_cache()
+        found = update_check.newer()
+        if found:                             # the cache (or a very fast check) already knows: one dim line
+            c.print(f"Update available: {found[0]} (you have {found[1]}). Type /update for how to install it.",
+                    style="dim", markup=False, highlight=False)
     for line in intro or []:
         c.print(escape(line))
     if intro and agent.session_id:
         show_resumed(agent)
     reader = inputline.create(agent, BUILTIN_COMMANDS, console=c)      # None: plain prompt (not a terminal, or it could not start)
+    if checked:                               # daemon thread: never delays the prompt; refreshes the status line when it lands
+        update_check.start(on_ready=(lambda: reader.invalidate()) if reader is not None else None)
     while True:
         if agent.mcp is not None:
             for news in agent.mcp.take_news():

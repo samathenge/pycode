@@ -48,6 +48,7 @@ class SubAgent(Agent):
         self.ws = copy.copy(parent.ws)           # same shell, checkpoints and folder ...
         self.ws._known = {}                      # ... but its own record of which files it has read
         self.window, self.debug, self.block_shell_delete = parent.window, parent.debug, parent.block_shell_delete
+        self.max_steps = defn.max_steps     # a subagent's own limit (default 15, ceiling 40); the main agent's setting never applies here
         self.use_usage, self.calib = parent.use_usage, parent.calib
         self.total_in = self.total_out = 0
         self.last_prompt_tokens = None
