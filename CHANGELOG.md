@@ -5,6 +5,9 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Fixed
+- `--check-update` and `/update` said "Could not check for updates" when pycode was already the newest version: a successful check that finds nothing newer now returns the installed version, so only a failed fetch is reported as "could not check".
+
 ## [0.4.0b19]
 
 ### Added

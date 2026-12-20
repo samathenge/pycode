@@ -348,6 +348,77 @@ def test_check_update_never_starts_the_agent(monkeypatch, capsys):
     assert called == [] and "Update available" in capsys.readouterr().out
 
 
+# -- the three outcomes, with the real check() (only the fetch is faked) ---------------------------------------------
+
+PYPI_SHAPE = {"releases": {"0.4.0b16": [{}], "0.4.0b17": [{}], "0.4.0b19": [{}]}}
+
+
+def test_real_check_three_outcomes_live_and_cached(monkeypatch):
+    from pycode import cli
+    monkeypatch.setattr(update_check, "installed_version", lambda: Version("0.4.0b19"))
+    def fetch():
+        return PYPI_SHAPE
+    first = update_check.check(fetch=fetch)                 # live
+    assert first == Version("0.4.0b19")                     # nothing newer: the installed version, not None
+    second = update_check.check(fetch=lambda: 1 / 0)        # from the fresh cache; the fetch is not called
+    assert second == Version("0.4.0b19")
+
+    monkeypatch.setattr(update_check, "installed_version", lambda: Version("0.4.0b17"))
+    update_check.reset_for_tests()
+    assert update_check.check(fetch=lambda: PYPI_SHAPE) == Version("0.4.0b19")
+    assert update_check.check(fetch=lambda: 1 / 0) == Version("0.4.0b19")
+
+    assert update_check.check(fetch=lambda: None, force=True) is None    # a failed fetch
+    assert update_check.check(fetch=lambda: {"info": {}}, force=True) is None    # no releases
+
+
+def test_check_update_reports_up_to_date_for_the_newest_version(monkeypatch, capsys):
+    from pycode import cli
+    monkeypatch.setattr(update_check, "installed_version", lambda: Version("0.4.0b19"))
+    for data, expected in ((PYPI_SHAPE, "pycode 0.4.0b19 is up to date."),
+                           (None, "Could not check for updates."),
+                           ({"info": {"version": "0.4.0b19"}}, "Could not check for updates.")):
+        update_check.reset_for_tests()
+        monkeypatch.setattr(update_check, "fetch_json", lambda data=data, *a, **k: data)
+        cli._check_update()
+        assert expected in capsys.readouterr().out
+        cli._check_update()                                # again, from the cache the first call may have written
+        assert expected in capsys.readouterr().out
+
+
+def test_check_update_reports_a_newer_version(monkeypatch, capsys):
+    from pycode import cli
+    monkeypatch.setattr(update_check, "installed_version", lambda: Version("0.4.0b17"))
+    monkeypatch.setattr(update_check, "fetch_json", lambda *a, **k: PYPI_SHAPE)
+    cli._check_update()
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Update available: 0.4.0b19 (you have 0.4.0b17)" in out
+    cli._check_update()
+    assert "Update available: 0.4.0b19 (you have 0.4.0b17)" in " ".join(capsys.readouterr().out.split())
+
+
+def test_update_command_three_outcomes(monkeypatch):
+    monkeypatch.setattr(update_check, "installed_version", lambda: Version("0.4.0b19"))
+    monkeypatch.setattr(update_check, "fetch_json", lambda *a, **k: PYPI_SHAPE)
+    for _ in range(2):                                      # live, then cached
+        line = repl.update_command()
+        assert "up to date" in line and "Could not" not in line
+    monkeypatch.setattr(update_check, "installed_version", lambda: Version("0.4.0b17"))
+    update_check.reset_for_tests()
+    assert "A newer pycode is available: 0.4.0b19 (you have 0.4.0b17)" in repl.update_command()
+    update_check.write_cache(Version("0.4.0b19"), now=0)          # a stale cache: the fetch runs and fails
+    monkeypatch.setattr(update_check, "fetch_json", lambda *a, **k: None)
+    assert "Could not check for updates." in repl.update_command()
+
+
+def test_the_status_line_never_shows_an_update_when_up_to_date(monkeypatch):
+    monkeypatch.setattr(update_check, "installed_version", lambda: Version("0.4.0b19"))
+    monkeypatch.setattr(update_check, "fetch_json", lambda *a, **k: PYPI_SHAPE)
+    update_check.check()
+    update_check.note_from_cache()
+    assert update_check.segment() == ""
+
+
 # -- UI --------------------------------------------------------------------------------------------------------------
 
 @pytest.fixture

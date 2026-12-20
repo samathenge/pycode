@@ -131,9 +131,11 @@ def fresh(entry, now=None):
     return entry is not None and -FUTURE_SKEW <= now - entry["checked_at"] < CACHE_TTL
 
 
-def check(fetch=fetch_json, now=None, force=False):
-    """One check, from the cache when it is fresh (unless forced), else over the network. Returns the latest allowed
-    Version or None. The cache is written only after a successful network check."""
+def check(fetch=None, now=None, force=False):
+    """One check, from the cache when it is fresh (unless forced), else over the network. Returns the newest Version
+    that may be offered (the installed one when nothing is newer), or None when the check failed. So None always
+    means "could not check", never "up to date". The cache is written only after a successful network check."""
+    fetch = fetch or fetch_json        # looked up at call time, so tests can replace it
     entry = read_cache()
     if not force and fresh(entry, now):
         return entry["latest"]
@@ -145,7 +147,7 @@ def check(fetch=fetch_json, now=None, force=False):
     written = latest or installed
     if written is not None:
         write_cache(written, now)
-    return latest
+    return written
 
 
 # -- what the session shows --------------------------------------------------------------------------------------

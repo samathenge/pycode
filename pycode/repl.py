@@ -85,16 +85,19 @@ def update_command(latest=None, check=None):
     """The text /update prints: both versions, the command to run (chosen by how pycode was installed) and the releases
     page. pycode never runs the command itself."""
     installed = update_check.installed_version()
-    if latest is None:
-        latest = (check or update_check.check)()           # one check, 3 s timeout, cached for an hour
+    known = latest is not None
+    if not known:
+        latest = (check or update_check.check)()           # one check, 3 s timeout, cached for an hour; None = failed
+        known = latest is not None
     shown_installed = str(installed) if installed is not None else __version__
     pre = bool(installed is not None and installed.is_prerelease)
-    if latest is not None and installed is not None and latest > installed:
-        lines = [f"A newer pycode is available: {latest} (you have {shown_installed})."]
-    elif latest is not None:
-        lines = [f"pycode {shown_installed} is up to date (the newest release PyPI offers you is {latest})."]
-    else:
+    if not known:
         lines = [f"Could not check for updates. You have pycode {shown_installed}."]
+    elif installed is not None and latest > installed:
+        lines = [f"A newer pycode is available: {latest} (you have {shown_installed})."]
+    else:
+        newest = f" (the newest release PyPI offers you is {latest})" if latest != installed else ""
+        lines = [f"pycode {shown_installed} is up to date{newest}."]
     if "pipx" in (str(sys.prefix) + " " + str(sys.executable)).lower():
         cmd = f'pipx upgrade --pip-args="--pre" {update_check.DIST_NAME}' if pre else f"pipx upgrade {update_check.DIST_NAME}"
     else:
