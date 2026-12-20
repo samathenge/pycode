@@ -87,12 +87,12 @@ def update_command(latest=None, check=None):
     installed = update_check.installed_version()
     known = latest is not None
     if not known:
-        latest = (check or update_check.check)()           # one check, 3 s timeout, cached for an hour; None = failed
+        latest = (check or update_check.check)(timeout=update_check.MANUAL_TIMEOUT)   # cached for an hour; None = failed
         known = latest is not None
     shown_installed = str(installed) if installed is not None else __version__
     pre = bool(installed is not None and installed.is_prerelease)
     if not known:
-        lines = [f"Could not check for updates. You have pycode {shown_installed}."]
+        lines = [f"{update_check.failure_line()} You have pycode {shown_installed}."]
     elif installed is not None and latest > installed:
         lines = [f"A newer pycode is available: {latest} (you have {shown_installed})."]
     else:

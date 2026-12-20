@@ -113,11 +113,11 @@ def _main(argv=None):
 
 def _check_update():
     """`pycode --check-update`: one live check (3 s), one line, exit code 0 in every case. The agent never starts."""
-    latest = update_check.check(force=True)
+    latest = update_check.check(force=True, timeout=update_check.MANUAL_TIMEOUT)      # the user is waiting for this one
     installed = update_check.installed_version()
     shown = str(installed) if installed is not None else __version__
     if latest is None:
-        ui.console.print("Could not check for updates.", markup=False, highlight=False)
+        ui.console.print(update_check.failure_line(), markup=False, highlight=False)
     elif installed is not None and latest > installed:
         ui.console.print(f"Update available: {latest} (you have {shown}). Type /update for how to install it.",
                          markup=False, highlight=False)

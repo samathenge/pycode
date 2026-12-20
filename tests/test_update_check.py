@@ -27,54 +27,62 @@ def reset(monkeypatch):
     update_check.reset_for_tests()
 
 
-def releases(*versions, yanked=(), empty=()):
-    out = {}
+def simple(*versions, yanked=(), no_files=()):
+    """A Simple JSON reply (the shape of https://pypi.org/simple/pycode-terminal-agent/)."""
+    files = []
     for v in versions:
-        out[v] = [{"filename": f"x-{v}.whl", "yanked": v in yanked}]
-    for v in empty:
-        out[v] = []
-    return {"info": {"version": versions[-1] if versions else "0"}, "releases": out}
+        if v in no_files:
+            continue
+        files.append({"filename": f"pycode_terminal_agent-{v}-py3-none-any.whl", "yanked": True if v in yanked else False})
+        files.append({"filename": f"pycode_terminal_agent-{v}.tar.gz", "yanked": f"bad build {v}" if v in yanked else False})
+    return {"meta": {"api-version": "1.4"}, "name": "pycode-terminal-agent", "versions": list(versions), "files": files}
 
 
 # -- version logic ---------------------------------------------------------------------------------------------------
 
 def test_newer_beta_is_offered():
-    v = update_check.latest_allowed(releases("0.4.0b17", "0.4.0b18", "0.4.0b19"), Version("0.4.0b18"))
+    v = update_check.latest_allowed(simple("0.4.0b17", "0.4.0b18", "0.4.0b19"), Version("0.4.0b18"))
     assert v == Version("0.4.0b19")
 
 
 @pytest.mark.parametrize("keys", [("0.4.0b18",), ("0.4.0b18", "0.4.0b3"), ("0.4.0b17",)])
 def test_same_or_older_is_not_offered(keys):
-    assert update_check.latest_allowed(releases(*keys), Version("0.4.0b18")) is None
+    assert update_check.latest_allowed(simple(*keys), Version("0.4.0b18")) is None
 
 
 def test_a_beta_user_is_offered_a_newer_stable():
-    assert update_check.latest_allowed(releases("0.4.0b18", "0.4.0"), Version("0.4.0b18")) == Version("0.4.0")
+    assert update_check.latest_allowed(simple("0.4.0b18", "0.4.0"), Version("0.4.0b18")) == Version("0.4.0")
 
 
 def test_a_stable_user_is_not_offered_only_newer_pre_releases():
-    assert update_check.latest_allowed(releases("0.4.0", "0.5.0b1", "0.5.0rc1"), Version("0.4.0")) is None
-    assert update_check.latest_allowed(releases("0.4.0", "0.4.1"), Version("0.4.0")) == Version("0.4.1")
+    assert update_check.latest_allowed(simple("0.4.0", "0.5.0b1", "0.5.0rc1"), Version("0.4.0")) is None
+    assert update_check.latest_allowed(simple("0.4.0", "0.4.1"), Version("0.4.0")) == Version("0.4.1")
 
 
 def test_yanked_releases_are_ignored():
-    data = releases("0.4.0b19", "0.4.0b20", yanked=("0.4.0b20",))
+    data = simple("0.4.0b19", "0.4.0b20", yanked=("0.4.0b20",))
     assert update_check.latest_allowed(data, Version("0.4.0b18")) == Version("0.4.0b19")
-    assert update_check.latest_allowed(releases("0.4.0b20", yanked=("0.4.0b20",)), Version("0.4.0b18")) is None
-    partly = {"releases": {"0.4.0b19": [{"yanked": True}, {"yanked": False}]}}    # one usable file is enough
-    assert update_check.latest_allowed(partly, Version("0.4.0b18")) == Version("0.4.0b19")
+    assert update_check.latest_allowed(simple("0.4.0b20", yanked=("0.4.0b20",)), Version("0.4.0b18")) is None
+    partly = {"versions": ["0.4.0b19"], "files": [{"filename": "pycode_terminal_agent-0.4.0b19-py3-none-any.whl", "yanked": True},
+                                                   {"filename": "pycode_terminal_agent-0.4.0b19.tar.gz", "yanked": False}]}
+    assert update_check.latest_allowed(partly, Version("0.4.0b18")) == Version("0.4.0b19")    # one usable file is enough
+    reason = {"versions": ["0.4.0b19"], "files": [{"filename": "pycode_terminal_agent-0.4.0b19.tar.gz", "yanked": "broken"}]}
+    assert update_check.latest_allowed(reason, Version("0.4.0b18")) is None                  # a reason string counts as yanked
+    unparsable = {"versions": ["0.4.0b19"], "files": [{"filename": "not a real name!!", "yanked": True}]}
+    assert update_check.latest_allowed(unparsable, Version("0.4.0b18")) == Version("0.4.0b19")   # ignored, so not yanked
 
 
-def test_releases_with_no_files_are_ignored():
-    assert update_check.latest_allowed(releases("0.4.0b19", empty=("0.4.0b19",)), Version("0.4.0b18")) is None
+def test_a_version_with_no_files_is_not_yanked():
+    data = simple("0.4.0b19", no_files=("0.4.0b19",))
+    assert update_check.latest_allowed(data, Version("0.4.0b18")) == Version("0.4.0b19")      # nothing says it is yanked
 
 
 def test_highest_of_several_releases_wins():
-    data = releases("0.4.0b19", "0.4.0b20", "0.4.1", "0.5.0a1")
+    data = simple("0.4.0b19", "0.4.0b20", "0.4.1", "0.5.0a1")
     assert update_check.latest_allowed(data, Version("0.4.0b18")) == Version("0.5.0a1")    # a beta user may get pre-releases
     assert update_check.latest_allowed(data, Version("0.4.0")) == Version("0.4.1")        # a stable user never gets 0.5.0a1
     assert update_check.latest_allowed(data, Version("0.5.0a0")) == Version("0.5.0a1")
-    assert update_check.latest_allowed(releases("0.4.0b19", "0.4.0b20"), Version("0.4.0b18")) == Version("0.4.0b20")
+    assert update_check.latest_allowed(simple("0.4.0b19", "0.4.0b20"), Version("0.4.0b18")) == Version("0.4.0b20")
 
 
 @pytest.mark.parametrize("junk", [
@@ -82,15 +90,15 @@ def test_highest_of_several_releases_wins():
 ])
 def test_garbage_version_strings_are_ignored(junk):
     assert update_check.parse_version(junk) is None
-    data = {"releases": {junk if isinstance(junk, str) else "junk": [{"yanked": False}], "0.4.0b19": [{"yanked": False}]}} if not isinstance(junk, (list, dict)) else {"releases": {}}
+    data = {"versions": [junk, "0.4.0b19"], "files": []} if not isinstance(junk, (list, dict)) else {"versions": []}
     v = update_check.latest_allowed(data, Version("0.4.0b18"))
     assert v in (None, Version("0.4.0b19"))
 
 
 def test_wrong_shapes_give_nothing():
-    for data in (None, [], "x", {}, {"releases": None}, {"releases": []}, {"releases": {"x": "nope"}}, {"info": {"version": "9.9"}}):
+    for data in (None, [], "x", {}, {"versions": None}, {"versions": "0.4.0b19"}, {"releases": {"0.4.0b19": []}}, {"info": {"version": "9.9"}}):
         assert update_check.latest_allowed(data, Version("0.4.0b18")) is None
-    assert update_check.latest_allowed(releases("9.9"), None) is None
+    assert update_check.latest_allowed(simple("9.9"), None) is None
 
 
 # -- fetch -----------------------------------------------------------------------------------------------------------
@@ -100,13 +108,13 @@ def test_request_is_https_to_the_fixed_host_with_only_the_two_headers(monkeypatc
 
     def fake_request(method, url, headers=None, body=None, **kw):
         seen.update(method=method, url=url, headers=headers, body=body, kw=kw)
-        return web.Response(200, "OK", {}, json.dumps(releases("0.4.0b19")).encode(), False)
+        return web.Response(200, "OK", {}, json.dumps(simple("0.4.0b19")).encode(), False)
 
     monkeypatch.setattr(web, "request", fake_request)
-    assert update_check.fetch_json() == releases("0.4.0b19")
+    assert update_check.fetch_json() == simple("0.4.0b19")
     assert seen["method"] == "GET" and seen["body"] is None
-    assert seen["url"].startswith("https://pypi.org/") and seen["url"] == update_check.PYPI_JSON_URL
-    assert seen["headers"] == {"User-Agent": web.USER_AGENT, "Accept": "application/json"}
+    assert seen["url"] == update_check.SIMPLE_URL == "https://pypi.org/simple/pycode-terminal-agent/"
+    assert seen["headers"] == {"User-Agent": web.USER_AGENT, "Accept": "application/vnd.pypi.simple.v1+json"}
     assert web.USER_AGENT.startswith("pycode/")
     assert seen["kw"]["timeout"] <= 3
     assert "verify" not in seen["kw"] and seen["kw"].get("allow_local") is not True
@@ -130,7 +138,7 @@ def test_fetch_never_disables_verification_or_follows_redirects():
     web.Response(404, "nf", {}, b"{}", False),
     web.Response(200, "ok", {}, b"not json", False),
     web.Response(200, "ok", {}, b'["a list"]', False),
-    web.Response(200, "ok", {}, b'{"releases": {}}' + b" " * 100, True),        # truncated at the size cap
+    web.Response(200, "ok", {}, b'{"versions": []}' + b" " * 100, True),        # truncated at the size cap
     web.Response(200, "ok", {}, b"\xff\xfe\x00", False),
 ])
 def test_bad_responses_give_no_result(monkeypatch, resp):
@@ -154,6 +162,59 @@ def test_tls_error_gives_no_result(monkeypatch):
     assert update_check.fetch_json() is None
 
 
+@pytest.mark.parametrize("err,reason", [(TimeoutError("slow"), "timed out"),
+                                       (ConnectionError("refused"), "no connection"),
+                                       (OSError("dns boom"), "no connection"),
+                                       (RuntimeError("x"), "unexpected reply")])
+def test_a_failed_fetch_records_one_fixed_reason(monkeypatch, err, reason):
+    def boom(*a, **k):
+        raise err
+    monkeypatch.setattr(web, "request", boom)
+    assert update_check.fetch_json() is None
+    assert update_check.last_error == reason
+
+
+def test_a_tls_failure_records_a_tls_reason(monkeypatch):
+    import ssl
+    def boom(*a, **k):
+        raise ssl.SSLCertVerificationError("bad chain")
+    monkeypatch.setattr(web, "request", boom)
+    update_check.fetch_json()
+    assert update_check.last_error == "TLS error"
+
+
+@pytest.mark.parametrize("resp", [web.Response(200, "ok", {}, b"not json", False),
+                                 web.Response(200, "ok", {}, b'{"name": "x"}', False),
+                                 web.Response(500, "err", {}, b"{}", False)])
+def test_a_bad_reply_records_the_unexpected_reply_reason(monkeypatch, resp):
+    monkeypatch.setattr(web, "request", lambda *a, **k: resp)
+    update_check.fetch_json()
+    assert update_check.last_error == "unexpected reply"
+
+
+def test_server_text_never_reaches_the_reason(monkeypatch, capsys):
+    from pycode import ui
+    secret = "SECRET-SERVER-TEXT \x1b[31m"
+    def boom(*a, **k):
+        raise OSError(secret)
+    monkeypatch.setattr(web, "request", boom)
+    update_check.fetch_json()
+    assert secret.strip() not in update_check.last_error
+    line = update_check.failure_line()
+    assert "\x1b" not in line and "SECRET" not in line and "(" in line
+    print(line)
+    assert secret.strip() not in capsys.readouterr().out
+
+
+def test_a_good_fetch_clears_the_reason(monkeypatch):
+    monkeypatch.setattr(web, "request", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    update_check.fetch_json()
+    assert update_check.last_error == "no connection"
+    monkeypatch.setattr(web, "request", lambda *a, **k: web.Response(200, "OK", {}, json.dumps(simple("0.4.0b19")).encode(), False))
+    assert update_check.fetch_json() is not None
+    assert update_check.last_error is None
+
+
 def test_oversize_body_is_cut_at_the_cap(monkeypatch):
     seen = {}
 
@@ -163,7 +224,7 @@ def test_oversize_body_is_cut_at_the_cap(monkeypatch):
 
     monkeypatch.setattr(web, "request", fake_request)
     assert update_check.fetch_json() is None
-    assert seen["max_bytes"] <= 5_000_000
+    assert seen["max_bytes"] <= 256_000
 
 
 # -- cache -----------------------------------------------------------------------------------------------------------
@@ -181,7 +242,7 @@ def test_a_fresh_cache_means_no_network_call(isolated_home):
     now = time.time()
     update_check.write_cache(Version("0.4.0b19"), now=now)
     calls = []
-    assert update_check.check(fetch=lambda: calls.append(1) or releases("0.4.0b20"), now=now + 60) == Version("0.4.0b19")
+    assert update_check.check(fetch=lambda **k: calls.append(1) or simple("0.4.0b20"), now=now + 60) == Version("0.4.0b19")
     assert calls == []
 
 
@@ -189,7 +250,7 @@ def test_a_stale_cache_means_one_call(isolated_home):
     now = time.time()
     update_check.write_cache(Version("0.4.0b19"), now=now)
     calls = []
-    got = update_check.check(fetch=lambda: calls.append(1) or releases("0.4.0b20"), now=now + update_check.CACHE_TTL + 1)
+    got = update_check.check(fetch=lambda **k: calls.append(1) or simple("0.4.0b20"), now=now + update_check.CACHE_TTL + 1)
     assert got == Version("0.4.0b20") and len(calls) == 1
     assert json.loads((isolated_home / "update-check.json").read_text()) == {"checked_at": int(now + update_check.CACHE_TTL + 1), "latest": "0.4.0b20"}
 
@@ -200,7 +261,7 @@ def test_a_cache_stamped_far_in_the_future_is_stale(isolated_home):
     entry = update_check.read_cache()
     assert update_check.fresh(entry, now=now) is False
     calls = []
-    assert update_check.check(fetch=lambda: calls.append(1) or releases("0.4.0b20"), now=now) == Version("0.4.0b20")
+    assert update_check.check(fetch=lambda **k: calls.append(1) or simple("0.4.0b20"), now=now) == Version("0.4.0b20")
     assert calls == [1]
 
 
@@ -208,13 +269,13 @@ def test_a_cache_sixty_seconds_ahead_is_still_fresh(isolated_home):
     now = time.time()
     update_check.write_cache(Version("0.4.0b19"), now=now + 60)                 # small skew: tolerated
     calls = []
-    assert update_check.check(fetch=lambda: calls.append(1) or releases("0.4.0b20"), now=now) == Version("0.4.0b19")
+    assert update_check.check(fetch=lambda **k: calls.append(1) or simple("0.4.0b20"), now=now) == Version("0.4.0b19")
     assert calls == []
 
 
 def test_a_failed_check_keeps_the_cache(isolated_home):
     update_check.write_cache(Version("0.4.0b19"), now=0)
-    assert update_check.check(fetch=lambda: None, now=10 ** 9) is None
+    assert update_check.check(fetch=lambda **k: None, now=10 ** 9) is None
     assert json.loads((isolated_home / "update-check.json").read_text())["latest"] == "0.4.0b19"
 
 
@@ -227,7 +288,7 @@ def test_a_corrupt_cache_file_is_ignored_and_rewritten(isolated_home, text):
     path.write_text(text)
     assert update_check.read_cache() is None
     calls = []
-    assert update_check.check(fetch=lambda: calls.append(1) or releases("0.4.0b19"), now=1000) == Version("0.4.0b19")
+    assert update_check.check(fetch=lambda **k: calls.append(1) or simple("0.4.0b19"), now=1000) == Version("0.4.0b19")
     assert calls == [1]
     assert json.loads(path.read_text())["latest"] == "0.4.0b19"
 
@@ -237,7 +298,7 @@ def test_an_unwritable_folder_is_ignored(isolated_home, monkeypatch):
         raise OSError("read-only")
     monkeypatch.setattr(config, "write_json_private", refuse)
     update_check.write_cache(Version("0.4.0b19"))                     # no exception
-    assert update_check.check(fetch=lambda: releases("0.4.0b19"), now=1) == Version("0.4.0b19")
+    assert update_check.check(fetch=lambda **k: simple("0.4.0b19"), now=1) == Version("0.4.0b19")
     monkeypatch.setattr(config, "CONFIG_DIR", isolated_home / "nope" / "\x00bad")
     assert update_check.read_cache() is None
 
@@ -294,10 +355,39 @@ def test_start_runs_the_check_in_a_daemon_thread_and_is_silent(monkeypatch):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     done = threading.Event()
-    t = update_check.start(cfg={}, argv=[], fetch=lambda: releases("0.4.0b19"), on_ready=done.set)
+    t = update_check.start(cfg={}, argv=[], fetch=lambda **k: simple("0.4.0b19"), on_ready=done.set)
     assert t is not None and t.daemon and done.wait(5)
     assert update_check.segment() == "update 0.4.0b19"
-    assert update_check.start(cfg={}, argv=[], fetch=lambda: releases("0.4.0b19")) is None        # once per process
+    assert update_check.start(cfg={}, argv=[], fetch=lambda **k: simple("0.4.0b19")) is None        # once per process
+
+
+def test_the_manual_callers_pass_15_seconds(monkeypatch):
+    from pycode import cli
+    seen = []
+
+    def fake_check(**kw):
+        seen.append(kw.get("timeout"))
+        return Version("0.4.0b19")
+
+    monkeypatch.setattr(update_check, "installed_version", lambda: Version("0.4.0b19"))
+    monkeypatch.setattr(update_check, "check", fake_check)
+    cli._check_update()
+    repl.update_command()
+    assert seen == [update_check.MANUAL_TIMEOUT, update_check.MANUAL_TIMEOUT] == [15.0, 15.0]
+
+
+def test_the_background_worker_fetches_with_8_seconds(monkeypatch):
+    got = []
+
+    def fetch(timeout=None):
+        got.append(timeout)
+        return simple("0.4.0b19")
+    clean_env(monkeypatch)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    t = update_check.start(cfg={}, argv=[], fetch=fetch)
+    t.join(5)
+    assert got == [update_check.BACKGROUND_TIMEOUT] == [8.0]
 
 
 def test_a_failing_worker_is_silent(monkeypatch):
@@ -305,7 +395,7 @@ def test_a_failing_worker_is_silent(monkeypatch):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     ready = []
-    t = update_check.start(cfg={}, argv=[], fetch=lambda: 1 / 0, on_ready=lambda: ready.append(1))
+    t = update_check.start(cfg={}, argv=[], fetch=lambda **k: 1 / 0, on_ready=lambda: ready.append(1))
     t.join(5)
     assert ready == [] and update_check.segment() == ""
 
@@ -350,26 +440,27 @@ def test_check_update_never_starts_the_agent(monkeypatch, capsys):
 
 # -- the three outcomes, with the real check() (only the fetch is faked) ---------------------------------------------
 
-PYPI_SHAPE = {"releases": {"0.4.0b16": [{}], "0.4.0b17": [{}], "0.4.0b19": [{}]}}
+PYPI_SHAPE = {"meta": {"api-version": "1.4"}, "name": "pycode-terminal-agent", "versions": ["0.4.0b16", "0.4.0b17", "0.4.0b19"],
+              "files": [{"filename": f"pycode_terminal_agent-{v}-py3-none-any.whl", "yanked": False} for v in ("0.4.0b16", "0.4.0b17", "0.4.0b19")]}
 
 
 def test_real_check_three_outcomes_live_and_cached(monkeypatch):
     from pycode import cli
     monkeypatch.setattr(update_check, "installed_version", lambda: Version("0.4.0b19"))
-    def fetch():
+    def fetch(timeout=None):
         return PYPI_SHAPE
     first = update_check.check(fetch=fetch)                 # live
     assert first == Version("0.4.0b19")                     # nothing newer: the installed version, not None
-    second = update_check.check(fetch=lambda: 1 / 0)        # from the fresh cache; the fetch is not called
+    second = update_check.check(fetch=lambda **k: 1 / 0)        # from the fresh cache; the fetch is not called
     assert second == Version("0.4.0b19")
 
     monkeypatch.setattr(update_check, "installed_version", lambda: Version("0.4.0b17"))
     update_check.reset_for_tests()
-    assert update_check.check(fetch=lambda: PYPI_SHAPE) == Version("0.4.0b19")
-    assert update_check.check(fetch=lambda: 1 / 0) == Version("0.4.0b19")
+    assert update_check.check(fetch=lambda **k: PYPI_SHAPE) == Version("0.4.0b19")
+    assert update_check.check(fetch=lambda **k: 1 / 0) == Version("0.4.0b19")
 
-    assert update_check.check(fetch=lambda: None, force=True) is None    # a failed fetch
-    assert update_check.check(fetch=lambda: {"info": {}}, force=True) is None    # no releases
+    assert update_check.check(fetch=lambda **k: None, force=True) is None    # a failed fetch
+    assert update_check.check(fetch=lambda **k: {"info": {}}, force=True) is None    # no versions
 
 
 def test_check_update_reports_up_to_date_for_the_newest_version(monkeypatch, capsys):

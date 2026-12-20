@@ -18,17 +18,24 @@ import sys
 import threading
 import time
 
+from packaging.utils import InvalidSdistFilename, InvalidWheelFilename, parse_sdist_filename, parse_wheel_filename
 from packaging.version import InvalidVersion, Version
 
 from . import __version__, config, web
 
-PYPI_JSON_URL = "https://pypi.org/pypi/pycode-terminal-agent/json"
+SIMPLE_URL = "https://pypi.org/simple/pycode-terminal-agent/"
+SIMPLE_ACCEPT = "application/vnd.pypi.simple.v1+json"
 RELEASES_URL = "https://github.com/samathenge/pycode/releases"
 DIST_NAME = "pycode-terminal-agent"
 CACHE_TTL = 3600                # a successful check is reused for an hour
-TIMEOUT = 3.0                   # seconds in total; no retries
-MAX_BYTES = 5_000_000            # ignore responses over about 5 MB
+TIMEOUT = 3.0                   # seconds in total; no retries (kept for callers that pass no limit)
+BACKGROUND_TIMEOUT = 8.0        # the quiet startup check: a daemon thread, so a slow reply hurts nothing
+MANUAL_TIMEOUT = 15.0           # --check-update and /update: the user is waiting for this one
+MAX_BYTES = 256_000             # the Simple JSON page is a few KB
 OFF_ENV = "PYCODE_NO_UPDATE_CHECK"
+
+last_error = None               # why the last fetch_json failed, one short fixed reason (or None)
+last_error_lock = threading.Lock()
 
 _notice = None                  # (latest, installed) for this session, from the cache or the background result
 _notice_lock = threading.Lock()
@@ -55,43 +62,91 @@ def parse_version(text):
         return None
 
 
-def _yanked(info):
-    return isinstance(info, dict) and bool(info.get("yanked"))
+def _yanked(flag):
+    """A file's `yanked` field: false, true, or a reason string."""
+    return flag is True or (isinstance(flag, str) and bool(flag.strip()))
+
+
+def _yanked_versions(data):
+    """Versions whose every file is yanked (so nothing of them can be installed). File names are untrusted: a name
+    that does not parse is ignored. A version with no files at all is not in the set."""
+    files_by_version = {}
+    for f in data.get("files") if isinstance(data.get("files"), list) else []:
+        if not isinstance(f, dict) or not isinstance(f.get("filename"), str):
+            continue
+        name = f["filename"]
+        try:
+            if name.endswith(".whl"):
+                v = parse_wheel_filename(name)[1]
+            else:
+                v = parse_sdist_filename(name)[1]
+        except (InvalidWheelFilename, InvalidSdistFilename, ValueError, TypeError):
+            continue
+        files_by_version.setdefault(v, []).append(_yanked(f.get("yanked")))
+    return {v for v, flags in files_by_version.items() if all(flags)}
 
 
 def latest_allowed(data, installed):
-    """The highest version in the `releases` keys that may be offered to `installed`, or None. Releases with no files
-    or with every file yanked are ignored; a release must be newer than `installed`, and pre-releases are candidates
-    only when `installed` is itself a pre-release."""
+    """The highest version of the Simple JSON reply that may be offered to `installed`, or None. Versions come from
+    the `versions` list (each validated); a version whose every file is yanked is ignored; a version must be newer
+    than `installed`, and pre-releases are candidates only when `installed` is itself a pre-release."""
     if not isinstance(data, dict) or installed is None:
         return None
-    releases = data.get("releases")
-    if not isinstance(releases, dict):
+    versions = data.get("versions")
+    if not isinstance(versions, list):
         return None
     allow_pre = installed.is_prerelease
+    yanked = _yanked_versions(data)
     best = None
-    for key, files in releases.items():
+    for key in versions:
         v = parse_version(key)
         if v is None or v <= installed or (v.is_prerelease and not allow_pre):
             continue
-        if isinstance(files, list) and (not files or all(_yanked(f) for f in files)):
-            continue                      # nothing installable: every file yanked (or no files at all)
+        if v in yanked:
+            continue
         if best is None or v > best:
             best = v
     return best
 
 
 # -- fetch -------------------------------------------------------------------------------------------------------
-def fetch_json(url=PYPI_JSON_URL, timeout=TIMEOUT):
-    """The parsed PyPI JSON, or None on any failure (offline, DNS, TLS, timeout, non-200, bad JSON, oversize)."""
+def _reason(exc):
+    """One short fixed reason for a failed fetch. Never the exception text: nothing from the server is shown."""
+    import ssl as ssl_mod
+    if isinstance(exc, TimeoutError):
+        return "timed out"
+    if isinstance(exc, ssl_mod.SSLError):
+        return "TLS error"
+    if isinstance(exc, (ConnectionError, OSError)):
+        return "no connection"
+    msg = str(exc).lower()                     # our own ToolError text from web.request, never echoed
+    if "timed out" in msg or "timeout" in msg:
+        return "timed out"
+    if "certificate" in msg or "tls" in msg:
+        return "TLS error"
+    if "connect" in msg or "resolve" in msg:
+        return "no connection"
+    return "unexpected reply"
+
+
+def fetch_json(url=SIMPLE_URL, timeout=TIMEOUT):
+    """The parsed Simple JSON page, or None on any failure (offline, DNS, TLS, timeout, non-200, bad JSON, oversize).
+    The reason for a failure is kept in `last_error` as one fixed short string."""
+    global last_error
     try:
-        resp = web.request("GET", url, headers={"User-Agent": web.USER_AGENT, "Accept": "application/json"},
+        resp = web.request("GET", url, headers={"User-Agent": web.USER_AGENT, "Accept": SIMPLE_ACCEPT},
                            max_bytes=MAX_BYTES, timeout=timeout)
         if resp.status != 200 or resp.truncated:
-            return None
+            raise ValueError("unexpected reply")
         data = json.loads(resp.body.decode("utf-8", errors="replace"))
-        return data if isinstance(data, dict) else None
-    except Exception:
+        if not isinstance(data, dict) or not isinstance(data.get("versions"), list):
+            raise ValueError("unexpected reply")
+        with last_error_lock:
+            last_error = None
+        return data
+    except Exception as e:
+        with last_error_lock:
+            last_error = _reason(e)
         return None
 
 
@@ -131,17 +186,18 @@ def fresh(entry, now=None):
     return entry is not None and -FUTURE_SKEW <= now - entry["checked_at"] < CACHE_TTL
 
 
-def check(fetch=None, now=None, force=False):
+def check(fetch=None, now=None, force=False, timeout=TIMEOUT):
     """One check, from the cache when it is fresh (unless forced), else over the network. Returns the newest Version
     that may be offered (the installed one when nothing is newer), or None when the check failed. So None always
-    means "could not check", never "up to date". The cache is written only after a successful network check."""
+    means "could not check", never "up to date". The cache is written only after a successful network check.
+    `timeout` (seconds) is passed to the fetch, which takes it as a keyword."""
     fetch = fetch or fetch_json        # looked up at call time, so tests can replace it
     entry = read_cache()
     if not force and fresh(entry, now):
         return entry["latest"]
     installed = installed_version()
-    data = fetch()
-    if data is None or not isinstance(data.get("releases"), dict):
+    data = fetch(timeout=timeout)
+    if data is None or not isinstance(data.get("versions"), list):
         return None
     latest = latest_allowed(data, installed)
     written = latest or installed
@@ -170,6 +226,13 @@ def segment():
     """The short status-line text ('update 0.4.0b19') or ''."""
     found = newer()
     return f"update {found[0]}" if found else ""
+
+
+def failure_line():
+    """What a manual check (/update, --check-update) says when it could not check, with the fixed reason if known."""
+    with last_error_lock:
+        reason = last_error
+    return f"Could not check for updates ({reason})." if reason else "Could not check for updates."
 
 
 # -- the background check ----------------------------------------------------------------------------------------
@@ -214,7 +277,7 @@ def start(on_ready=None, cfg=None, argv=None, fetch=fetch_json):
 def _worker(on_ready, fetch):
     global _notice
     try:
-        latest = check(fetch=fetch)
+        latest = check(fetch=fetch, timeout=BACKGROUND_TIMEOUT)     # a daemon thread: a slow reply hurts nothing
         installed = installed_version()
         if latest is not None and installed is not None and latest > installed:
             with _notice_lock:
@@ -226,7 +289,9 @@ def _worker(on_ready, fetch):
 
 
 def reset_for_tests():
-    global _notice, _started
+    global _notice, _started, last_error
     with _notice_lock:
         _notice = None
+    with last_error_lock:
+        last_error = None
     _started = False
