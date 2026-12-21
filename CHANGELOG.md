@@ -9,6 +9,11 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 - `--check-update` and `/update` said "Could not check for updates" when pycode was already the newest version: a successful check that finds nothing newer now returns the installed version, so only a failed fetch is reported as "could not check".
 - The update check no longer fails on slow connections: it reads PyPI's Simple JSON page (a few KB instead of the 86 KB project JSON), the quiet startup check gets 8 seconds, `--check-update` and `/update` get 15, and a failed manual check says why (`Could not check for updates (timed out).`).
 
+## [0.4.0b20]
+
+### Added
+- **Titles in the `/chats` and `/resume` picker.** Each saved session now stores a short title made locally from its first prompt (`make_title` in `pycode/sessions.py`): leading greetings are dropped, the first sentence is kept, ANSI escapes and control characters are stripped and the result is clamped to 40 characters. Old session files without a title keep showing the first prompt, and a hostile stored title renders as clean single-line text.
+
 ## [0.4.0b19]
 
 ### Added

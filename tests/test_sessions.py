@@ -54,6 +54,77 @@ def test_trim_history(msgs, expect_len):
     assert ctx.first_problem(kept) is None
 
 
+# -- titles for the picker -----------------------------------------------------------------
+@pytest.mark.parametrize("prompt,expect", [
+    ("hello, what is the tallest mountain?", "what is the tallest mountain"),
+    ("Hi there! Can you fix the failing login test", "Can you fix the failing login test"),
+    ("good morning", None),                                         # a pure greeting leaves nothing
+    ("thanks", None),
+    ("", None),
+    ("   \n\t  ", None),
+    ("\x1b[31mred\x07\nline2", "red line2"),                         # ANSI and controls stripped, one line
+    ("what is the capital of Kenya. And tell me more.", "what is the capital of Kenya"),   # first sentence only
+    ("check example.com please", "check example.com please"),        # a dot inside a word is not a sentence end
+    ("there is a bug in parser.py", "there is a bug in parser.py"),  # only greeting PHRASES are dropped
+    ("good luck with the deploy", "good luck with the deploy"),      # "good" alone is not a greeting
+    ("   ", None),
+])
+def test_make_title(prompt, expect):
+    assert sessions.make_title(prompt) == expect
+
+
+def test_make_title_clamps_long_input():
+    title = sessions.make_title("word " * 60)
+    assert title is not None and len(title) <= sessions.MAX_TITLE + 3 and title.endswith("...")
+    assert "  " not in title
+    long_word = sessions.make_title("x" * 200)
+    assert long_word == "x" * sessions.MAX_TITLE + "..."
+
+
+def test_make_title_limit_parameter():
+    assert sessions.make_title("alpha beta gamma", limit=10) == "alpha..."
+
+
+def test_save_stores_title_and_label_shows_it(store):
+    store.save("s1", [u("hello, what is the tallest mountain?"), a("Everest")], "p", "m", [],
+               "hello, what is the tallest mountain?")
+    data = json.loads(store.path("s1").read_text())
+    assert data["title"] == "what is the tallest mountain"
+    info = store.list()[0]
+    assert info.title == "what is the tallest mountain"
+    label = info.label()
+    assert "what is the tallest mountain" in label and "hello" not in label
+    assert "2 msgs" in label                                        # timestamp and count stay
+
+
+def test_save_with_greeting_only_prompt_stores_no_title(store):
+    store.save("s1", [u("hi"), a("hello!")], "p", "m", [], "hi")
+    info = store.list()[0]
+    assert info.title is None
+    assert "hi" in info.label()                                      # falls back to the first prompt
+
+
+def test_old_session_without_title_falls_back(store):
+    store.dir.mkdir(parents=True)
+    (store.dir / "old.json").write_text(json.dumps({
+        "version": 1, "id": "old", "created": 1, "updated": 1, "first_prompt": "earlier work",
+        "messages": [u("earlier work"), a("done")]}))
+    info = store.list()[0]
+    assert info.title is None
+    assert "earlier work" in info.label()
+    assert "title" not in json.loads((store.dir / "old.json").read_text())   # old file not rewritten
+
+
+def test_hostile_title_renders_clean(store):
+    store.dir.mkdir(parents=True)
+    (store.dir / "evil.json").write_text(json.dumps({
+        "version": 1, "id": "evil", "created": 1, "updated": 1, "first_prompt": "p",
+        "title": "\x1b[31mred\x07\nline2", "messages": [u("p"), a("r")]}))
+    label = store.list()[0].label()
+    assert "\x1b" not in label and "\x07" not in label and "\n" not in label
+    assert "red line2" in label
+
+
 # -- store ---------------------------------------------------------------------------------
 def test_store_roundtrip_list_and_latest(store):
     store.save("20260101-000001-aaaa", [u("hello"), a("hi")], "p", "m", [], "hello")
