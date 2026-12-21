@@ -281,7 +281,7 @@ File tools are restricted to the project directory (override with `--allow-outsi
 
 ## Slash commands
 
-`/help`, `/mode`, `/plan`, `/undo`, `/checkpoints`, `/permissions`, `/allow`, `/deny`, `/context`, `/window`, `/compact [focus]`, `/jobs`, `/kill`, `/models`, `/model`, `/provider`, `/custom`, `/save`, `/test`, `/debug`, `/todos`, `/init`, `/memory`, `/resume`, `/sessions`, `/commands`, `/skills`, `/agents`, `/search`, `/hooks`, `/trust`, `/ask`, `/clear`, `/exit`. Ctrl-C interrupts the current turn.
+`/help`, `/mode`, `/plan`, `/undo`, `/checkpoints`, `/permissions`, `/allow`, `/deny`, `/context`, `/window`, `/compact [focus]`, `/jobs`, `/kill`, `/models`, `/model`, `/provider`, `/custom`, `/save`, `/test`, `/debug`, `/todos`, `/init`, `/memory`, `/resume`, `/chats`, `/sessions`, `/commands`, `/skills`, `/agents`, `/search`, `/hooks`, `/trust`, `/ask`, `/clear`, `/exit`. Ctrl-C interrupts the current turn.
 
 Command-line flags for sessions: `--continue` (resume the newest saved conversation for this folder) `--resume [id]` (pick one, or give its id; needs a terminal), and `--no-session` (don't save this conversation).
 

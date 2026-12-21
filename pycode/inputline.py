@@ -162,7 +162,7 @@ BUILTIN_DESCRIPTIONS = {
     "kill": "stop a background job", "models": "list the models your provider offers", "model": "switch model (this session)",
     "provider": "switch provider (this session)", "custom": "enter your own base URL, model and key", "save": "make this provider and model your default",
     "test": "check what your provider supports", "debug": "toggle printing of HTTP requests", "todos": "show the model's to-do list",
-    "init": "have the model write a PYCODE.md", "memory": "show loaded memory files", "resume": "continue an earlier conversation",
+    "init": "have the model write a PYCODE.md", "memory": "show loaded memory files", "resume": "continue an earlier conversation", "chats": "pick a previous conversation to continue",
     "sessions": "list saved conversations", "commands": "list your custom commands", "skills": "list skills and their state",
     "skill": "install, update or remove a skill", "agents": "list subagents", "search": "web_search setup", "hooks": "list hooks",
     "trust": "review and trust this project's settings", "mcp": "list and manage MCP servers", "update": "check for a newer pycode and how to install it",

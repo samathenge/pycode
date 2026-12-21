@@ -48,7 +48,8 @@ HELP = """[bold]Commands[/]
   /todos                 show the model's current to-do list
   /init                  have the model explore the project and write a PYCODE.md for it
   /memory                show which memory files (PYCODE.md) are loaded
-  /resume                pick an earlier conversation from this folder to continue
+  /resume                pick an earlier conversation from this folder to continue (same as /chats)
+  /chats                 pick a previous conversation to continue (same picker as /resume)
   /sessions              list this folder's saved conversations; /sessions clear moves them to the Trash
   /commands              list your custom slash commands (markdown files in .pycode/commands)
   /skills \\[name]       list skills (folders with a SKILL.md) and their state; /skills <name> shows one in full; /<name> \\[args] runs a skill
@@ -125,7 +126,7 @@ def _scope_split(rest):
 
 BUILTIN_COMMANDS = frozenset({
     "exit", "quit", "help", "clear", "mode", "plan", "model", "models", "test", "debug", "save", "custom", "provider", "compact",
-    "context", "window", "vision", "undo", "checkpoints", "permissions", "allow", "deny", "ask", "todos", "memory", "init", "resume",
+    "context", "window", "vision", "undo", "checkpoints", "permissions", "allow", "deny", "ask", "todos", "memory", "init", "resume", "chats",
     "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log", "skills", "skill", "mcp", "metrics", "update"})
 
 
@@ -849,7 +850,7 @@ def handle_command(agent, line):
         run_prompt(agent, memory.INIT_PROMPT.format(existing=existing).strip())
         if (ws.root / "PYCODE.md").is_file():
             agent.refresh_system()
-    elif cmd == "resume":
+    elif cmd in ("resume", "chats"):          # /chats is a second name for the same picker
         resume_interactive(agent)
     elif cmd == "sessions":
         sessions_command(agent, rest)

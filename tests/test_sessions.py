@@ -193,6 +193,49 @@ def test_resume_command_when_nothing_saved(sagent, capsys):
     assert "No other saved sessions" in capsys.readouterr().out
 
 
+# -- /chats: a second entry to the same picker ------------------------------------------------------
+def test_chats_command_picks_other_session(sagent, server, store, monkeypatch):
+    store.save("old", [u("earlier work"), a("done")], "p", "m", [], "earlier work")
+    monkeypatch.setattr(ui.console, "input", lambda *a, **k: "1")
+    repl.handle_command(sagent, "/chats")
+    assert sagent.messages[1]["content"] == "earlier work" and sagent.session_id == "old"
+
+
+def test_chats_uses_the_same_picker_as_resume(sagent, monkeypatch):
+    calls = []
+    monkeypatch.setattr(repl, "resume_interactive", lambda agent: calls.append(agent))
+    repl.handle_command(sagent, "/chats")
+    repl.handle_command(sagent, "/resume")
+    assert calls == [sagent, sagent]
+
+
+def test_chats_command_when_nothing_saved(sagent, capsys):
+    repl.handle_command(sagent, "/chats")
+    assert "No other saved sessions" in capsys.readouterr().out
+
+
+def test_chats_with_no_sessions_at_all(ws, perms, server, capsys):
+    a2 = Agent("custom", "fake", server.url, "k", ws, perms, mode="auto")
+    a2.sessions = SessionStore(ws.root)
+    repl.handle_command(a2, "/chats")
+    assert "No other saved sessions" in capsys.readouterr().out
+
+
+def test_chats_says_saving_is_off(sagent, store, capsys):
+    store.save("old", [u("x"), a("y")], "p", "m", [], "x")
+    sagent.save_sessions = False
+    repl.handle_command(sagent, "/chats")
+    assert "turned off" in capsys.readouterr().out
+    assert sagent.session_id is None
+
+
+def test_chats_is_a_builtin_and_in_the_help():
+    assert "chats" in repl.BUILTIN_COMMANDS
+    assert "/chats" in repl.HELP
+    from pycode import inputline
+    assert inputline.BUILTIN_DESCRIPTIONS.get("chats")
+
+
 # -- privacy controls: --no-session, config key, /sessions ----------------------------------------
 def test_no_save_when_disabled(sagent, server, store):
     sagent.save_sessions = False
