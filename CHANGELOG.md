@@ -5,7 +5,11 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Added
+- **Model-made session title and summary in the `/chats` and `/resume` picker.** After the first completed turn of a new saved session, one short non-streaming model call (8 s timeout, no retries) asks for two lines, `Title: ...` and `Summary: ...`. Both are parsed strictly, stripped of ANSI/control characters and clamped (title ~40, summary ~120 chars); only the first user message and the first assistant reply are sent (about 2,000 chars). Stored as `title` and `summary` in the session file; `SessionInfo.detail()` returns the summary and `pick()` prints it dimmed under the entry. Any failure keeps the heuristic title and stores no summary. Off with `"chats_summary": false`, `--no-session` or `"save_sessions": false`.
+
 ### Fixed
+- `make_title` no longer drops the last word when the 40-character cut lands exactly at a word boundary (the cut only backtracks when it lands mid-word). `"confirm for when the channel Nickelodeon"` keeps `Nickelodeon`.
 - `--check-update` and `/update` said "Could not check for updates" when pycode was already the newest version: a successful check that finds nothing newer now returns the installed version, so only a failed fetch is reported as "could not check".
 - The update check no longer fails on slow connections: it reads PyPI's Simple JSON page (a few KB instead of the 86 KB project JSON), the quiet startup check gets 8 seconds, `--check-update` and `/update` get 15, and a failed manual check says why (`Could not check for updates (timed out).`).
 

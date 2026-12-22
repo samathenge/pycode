@@ -263,7 +263,8 @@ def restore_session(agent, args):
             sys.exit("--resume needs a terminal to show the picker. Use --continue, or --resume <id>.")
         if not infos:
             return ["No saved conversation for this folder yet; starting a new one."]
-        info = sessions.pick(infos, lambda q: ui.console.input(q), lambda t: ui.console.print(t, markup=False, highlight=False))
+        info = sessions.pick(infos, lambda q: ui.console.input(q), lambda t: ui.console.print(t, markup=False, highlight=False),
+                              lambda t: ui.console.print(t, style="dim", markup=False, highlight=False))
         if info is None:
             return ["Nothing chosen; starting a new conversation."]
     try:

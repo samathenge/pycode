@@ -11,6 +11,7 @@ import openai
 
 from . import context as ctx
 from . import agents as agents_mod
+from . import config, sessions
 from . import gitinfo, images, memory, mentions, metrics, promptcache, skills
 from . import todos as todos_mod
 from . import tools as T
@@ -37,6 +38,12 @@ def resolve_max_steps(*values):
 
 PLAN_NOTE = ("[Plan mode is ON. You can only read and search; you cannot edit files or run commands. "
              "Investigate, then call exit_plan_mode with a concrete step-by-step plan for the user to approve.]")
+
+NAME_TIMEOUT = 8           # seconds for the one title/summary call (it runs after the reply, never inside it)
+NAME_PROMPT = ("Name this coding session. Reply with exactly two lines and nothing else:\n"
+               "Title: <3-6 words>\n"
+               "Summary: <one sentence about what was done, at most 120 characters>\n"
+               "Plain text only: no quotes, no markdown, no prefixes other than the two above.")
 
 
 _STEP_WORDS = {"read_file": ("file read", "files read"), "bash": ("command", "commands"), "edit_file": ("edit", "edits"),
@@ -269,6 +276,7 @@ class Agent:
         self.hooks = None              # a hooks.HookManager; set by the CLI
         self.run_id = uuid.uuid4().hex[:12]   # session id for hooks before a session file exists
         self._turn_done = False
+        self._new_session_turn = False   # set by run_turn: the session had no id when the turn started
         self.steps = []                # tool names run this turn (quiet mode only), for the end-of-turn summary
         self.sessions = None           # a sessions.SessionStore; set by the CLI
         self.save_sessions = True      # False = --no-session / "save_sessions": false: nothing is written
@@ -712,8 +720,9 @@ class Agent:
         self.session_id, self.session_created, self.first_prompt = None, None, ""
 
     # -- saved sessions ---------------------------------------------------------------------
-    def save_session(self):
-        """Write the conversation to disk. Never raises: saving is best effort."""
+    def save_session(self, title=None, summary=None):
+        """Write the conversation to disk. Never raises: saving is best effort.
+        `title`/`summary`: the model-made ones for the picker (None keeps the heuristic title)."""
         if self.sessions is None or not self.save_sessions or len(self.messages) < 2:
             return
         try:
@@ -721,9 +730,46 @@ class Agent:
                 self.session_id = self.sessions.new_id()
                 self.session_created = time.time()
             self.sessions.save(self.session_id, self.messages[1:], self.provider, self.model,
-                               self.ws.todos, self.first_prompt, self.session_created, self.execution_state)
+                               self.ws.todos, self.first_prompt, self.session_created, self.execution_state,
+                               title=title, summary=summary)
         except Exception as e:  # a full disk must not kill the conversation
             ui.console.print(f"[dim]Could not save the session ({escape(type(e).__name__)}).[/]")
+
+    def _name_session(self):
+        """One short model call to name a new session: (model title, summary), either may be None.
+
+        Runs once, after the first completed turn of a new session, only when it has no stored
+        summary yet. Off with "chats_summary": false, --no-session or save_sessions: false. Never
+        raises and never blocks the turn for long: any failure keeps the heuristic title."""
+        try:
+            if self.sessions is None or not self.save_sessions or not self._turn_done or self.turn_error:
+                return None
+            if config.load_config().get("chats_summary", True) is False:
+                return None
+            data = self.sessions.load(self.session_id) if self.session_id else None
+            if data and data.get("summary"):
+                return None
+            user = next((ctx.content_text(m.get("content")) for m in self.messages[1:] if m.get("role") == "user"), "")
+            replies = (ctx.content_text(m.get("content")) for m in self.messages[1:] if m.get("role") == "assistant")
+            reply = next((t for t in replies if t.strip()), "")       # the first assistant message with text
+            if not reply or len(self.messages) < 3:                   # no assistant reply: not worth naming
+                return None
+            msgs = [{"role": "system", "content": NAME_PROMPT},
+                    {"role": "user", "content": "User: " + user[:1000] + "\n\nAssistant: " + reply[:1000]}]
+            client = self.client
+            if hasattr(client, "with_options"):
+                try:
+                    client = client.with_options(timeout=NAME_TIMEOUT, max_retries=0)   # short, and no retries
+                except TypeError:
+                    client = client.with_options(timeout=NAME_TIMEOUT)
+            resp = client.chat.completions.create(model=self.model, messages=msgs)
+            text = (resp.choices[0].message.content or "") if resp.choices else ""
+            title, summary = sessions.parse_title_summary(text)
+            return (title, summary) if (title or summary) else None
+        except Exception:
+            return None
+        except KeyboardInterrupt:          # Ctrl-C must cancel only this call, not the REPL
+            return None
 
     def resume(self, info):
         """Load a saved session (a sessions.SessionInfo). Returns a status line; raises ValueError if unusable."""
@@ -758,6 +804,7 @@ class Agent:
     def run_turn(self, user_text):
         self._turn_done = False
         self._turn_summarized = False
+        self._new_session_turn = self.session_id is None     # a brand-new conversation: the model may name it
         self.steps = []
         self.turn_error, self._interrupted = None, False
         self._u0 = (self.total_in, self.total_out)
@@ -770,6 +817,10 @@ class Agent:
             self._prev_turn_over = True
             self._record_metrics(user_text, time.monotonic() - started)
             self.save_session()
+            if self._new_session_turn:                     # name a new session once, after its first turn is saved
+                title, summary = self._name_session() or (None, None)
+                if title or summary:
+                    self.save_session(title=title, summary=summary)
             if ui.quiet and self.steps:
                 ui.console.print(f"[dim]{escape(steps_summary(self.steps))} /log shows exactly what ran.[/]")
         if self._turn_done and not self.turn_error:

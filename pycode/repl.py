@@ -571,7 +571,8 @@ def resume_interactive(agent):
     if not infos:
         c.print("No other saved sessions for this folder.")
         return
-    choice = sessions.pick(infos, lambda q: c.input(q), lambda t: c.print(t, markup=False, highlight=False))
+    choice = sessions.pick(infos, lambda q: c.input(q), lambda t: c.print(t, markup=False, highlight=False),
+                            lambda t: c.print(t, style="dim", markup=False, highlight=False))
     if choice is None:
         c.print("Cancelled.")
         return

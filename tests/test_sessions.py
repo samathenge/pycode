@@ -82,7 +82,20 @@ def test_make_title_clamps_long_input():
 
 
 def test_make_title_limit_parameter():
-    assert sessions.make_title("alpha beta gamma", limit=10) == "alpha..."
+    # the cut at 10 lands on a space: the word is complete, so it is kept
+    assert sessions.make_title("alpha beta gamma", limit=10) == "alpha beta..."
+    # a mid-word cut still backtracks to the last space
+    assert sessions.make_title("alpha beta gamma", limit=7) == "alpha..."
+    # no space to backtrack to: the long word is cut as it is
+    assert sessions.make_title("alphabetical beta", limit=10) == "alphabetic..."
+
+
+def test_clamp_keeps_a_word_that_ends_exactly_at_the_limit():
+    exact = "confirm for when the channel Nickelodeon"          # exactly 40 characters
+    assert len(exact) == sessions.MAX_TITLE
+    assert sessions.make_title(exact) == exact
+    assert sessions.make_title(exact + " rocks") == exact + "..."  # the cut lands on the space after it
+    assert sessions.make_title("word " * 60).startswith("word word")
 
 
 def test_save_stores_title_and_label_shows_it(store):
@@ -123,6 +136,30 @@ def test_hostile_title_renders_clean(store):
     label = store.list()[0].label()
     assert "\x1b" not in label and "\x07" not in label and "\n" not in label
     assert "red line2" in label
+
+
+# -- model-made title + summary ------------------------------------------------------------
+@pytest.mark.parametrize("reply,expect", [
+    ("Title: Fix login test\nSummary: Repaired the failing login test in auth.py.", ("Fix login test", "Repaired the failing login test in auth.py.")),
+    ("title: lower case\nsummary: still accepted.", ("lower case", "still accepted.")),
+    ("Title: Only a title", ("Only a title", None)),                    # missing Summary line
+    ("Summary: only a summary", (None, "only a summary")),
+    ("Hello there, no prefixes at all", (None, None)),
+    ("", (None, None)),
+    (None, (None, None)),
+    ("\x1b[31mTitle:\x1b[0m \x07red\x07 title\nSummary: \x1b[1mbold\x1b[0m summary", ("red title", "bold summary")),
+    ("Title:\nSummary:", (None, None)),                                 # empty after the prefix
+    ("Title: " + "t " * 100, ("t t t t t t t t t t t t t t t t t t t t...", None)),   # clamped to ~40 chars
+])
+def test_parse_title_summary(reply, expect):
+    assert sessions.parse_title_summary(reply) == expect
+
+
+def test_parse_clamps_a_very_long_reply():
+    title, summary = sessions.parse_title_summary("Title: " + "a" * 300 + "\nSummary: " + "b" * 500)
+    assert len(title) <= sessions.MAX_TITLE + 3 and title.endswith("...")
+    assert len(summary) <= sessions.MAX_SUMMARY + 3 and summary.endswith("...")
+    assert "\n" not in title and "\n" not in summary
 
 
 # -- store ---------------------------------------------------------------------------------
@@ -170,6 +207,34 @@ def test_pick(store):
     def eof(q):
         raise EOFError
     assert sessions.pick(infos, eof, shown.append) is None
+
+
+def test_pick_prints_the_summary_under_the_entry(store):
+    store.save("s1", [u("one"), a("1")], "p", "m", [], "one", summary="Did the first thing.")
+    time.sleep(0.02)
+    store.save("s2", [u("two"), a("2")], "p", "m", [], "two")
+    shown = []
+    sessions.pick(store.list(), lambda q: "", shown.append)
+    # newest first: s2 (no summary) then s1 (summary on its own line under the entry)
+    assert shown[0].startswith(" 1. ") and not shown[0].lstrip(" 1.").startswith("Did")
+    assert shown[1].startswith(" 2. ") and shown[2] == "    Did the first thing."
+
+
+def test_pick_uses_the_detail_printer_when_given(store):
+    store.save("s1", [u("one"), a("1")], "p", "m", [], "one", summary="Did the first thing.")
+    lines, details = [], []
+    sessions.pick(store.list(), lambda q: "", lines.append, details.append)
+    assert len(lines) == 1 and lines[0].startswith(" 1. ")
+    assert details == ["    Did the first thing."]
+
+
+def test_session_info_summary_is_sanitized(store):
+    store.dir.mkdir(parents=True)
+    (store.dir / "evil.json").write_text(json.dumps({
+        "version": 1, "id": "evil", "created": 1, "updated": 1, "first_prompt": "p",
+        "summary": "\x1b[31mred\x07\nline2", "messages": [u("p"), a("r")]}))
+    info = store.list()[0]
+    assert info.summary == "red line2" and "\x1b" not in info.detail() and "\n" not in info.detail()
 
 
 # -- agent integration ----------------------------------------------------------------------
@@ -313,6 +378,155 @@ def test_no_save_when_disabled(sagent, server, store):
     server.script = [{"text": "hi"}]
     sagent.run_turn("hello")
     assert not store.dir.exists() or not list(store.dir.glob("*"))
+
+
+# -- the model-made title + summary: when it runs and when it does not -------------------------------
+def test_first_turn_names_the_session(sagent, server, store):
+    server.script = [{"text": "Everest, 8,849 m."},
+                     {"text": "Title: Tallest mountain\nSummary: Answered with Everest and its height."}]
+    sagent.run_turn("what is the tallest mountain?")
+    assert len(server.requests) == 2
+    naming = server.requests[1]
+    assert naming.get("stream") in (None, False)                       # one plain, non-streaming call
+    sent = json.dumps(naming["messages"])
+    assert "what is the tallest mountain?" in sent and "Everest, 8,849 m." in sent
+    assert "Title:" in sent and "Summary:" in sent                     # the format is asked for
+    data = json.loads(next(store.dir.glob("*.json")).read_text())
+    assert data["title"] == "Tallest mountain"
+    assert data["summary"] == "Answered with Everest and its height."
+    assert store.list()[0].detail() == "Answered with Everest and its height."
+
+
+def test_second_turn_does_not_call_the_model_again(sagent, server, store):
+    server.script = [{"text": "one"}, {"text": "Title: T one\nSummary: S one."}, {"text": "two"}]
+    sagent.run_turn("first")
+    sagent.run_turn("second")
+    assert len(server.requests) == 3                                   # the naming call did not repeat
+    data = json.loads(next(store.dir.glob("*.json")).read_text())
+    assert data["summary"] == "S one." and data["title"] == "T one"     # kept across the later save
+
+
+def test_resumed_session_is_not_named(sagent, server, store):
+    store.save("old", [u("earlier work"), a("done")], "p", "m", [], "earlier work")
+    sagent.resume(store.latest())
+    server.script = [{"text": "continuing"}]
+    sagent.run_turn("next")
+    assert len(server.requests) == 1
+    assert "summary" not in json.loads(store.path("old").read_text())
+
+
+def test_no_naming_when_saving_is_off(sagent, server, store):
+    sagent.save_sessions = False
+    server.script = [{"text": "hi"}]
+    sagent.run_turn("hello")
+    assert len(server.requests) == 1
+
+
+def test_config_knob_turns_naming_off(sagent, server, store, monkeypatch):
+    from pycode import config
+    monkeypatch.setattr(config, "load_config", lambda: {"chats_summary": False})
+    server.script = [{"text": "hi there, a longer reply"}]
+    sagent.run_turn("what is the tallest mountain?")
+    assert len(server.requests) == 1
+    data = json.loads(next(store.dir.glob("*.json")).read_text())
+    assert data["title"] == "what is the tallest mountain" and "summary" not in data    # heuristic title only
+
+
+def test_naming_failure_never_breaks_the_turn(sagent, server, store):
+    server.script = [{"text": "an answer"}, {"status": 500, "message": "boom"}]
+    sagent.run_turn("what is the tallest mountain?")
+    data = json.loads(next(store.dir.glob("*.json")).read_text())
+    assert data["title"] == "what is the tallest mountain" and "summary" not in data    # kept the heuristic, no raise
+    assert [m["role"] for m in data["messages"]] == ["user", "assistant"]
+
+
+def test_malformed_naming_reply_stores_nothing(sagent, server, store):
+    server.script = [{"text": "an answer"}, {"text": "Sure! Here is a great title: Fixing things"}]
+    sagent.run_turn("what is the tallest mountain?")
+    data = json.loads(next(store.dir.glob("*.json")).read_text())
+    assert data["title"] == "what is the tallest mountain" and "summary" not in data
+
+
+def test_partial_naming_reply_keeps_only_the_summary(sagent, server, store):
+    server.script = [{"text": "an answer"}, {"text": "Summary: Just the summary."}]
+    sagent.run_turn("what is the tallest mountain?")
+    data = json.loads(next(store.dir.glob("*.json")).read_text())
+    assert data["title"] == "what is the tallest mountain" and data["summary"] == "Just the summary."
+
+
+def test_missing_summary_line_keeps_the_model_title_only(sagent, server, store):
+    server.script = [{"text": "an answer"}, {"text": "Title: Mountain height"}]
+    sagent.run_turn("what is the tallest mountain?")
+    data = json.loads(next(store.dir.glob("*.json")).read_text())
+    assert data["title"] == "Mountain height" and "summary" not in data
+
+
+def test_name_session_skips_when_a_summary_is_already_stored(sagent, server, store):
+    store.save("s1", [u("q"), a("r")], "p", "m", [], "q", summary="Already stored.")
+    sagent.session_id = "s1"
+    sagent.messages = [sagent.messages[0], u("q"), a("r")]
+    sagent._turn_done = True
+    assert sagent._name_session() is None
+    assert server.requests == []
+
+
+def test_no_naming_without_an_assistant_reply(sagent, server, store):
+    # a turn that never produced an assistant message (only a user message is saved)
+    sagent.messages = [sagent.messages[0], {"role": "user", "content": "hello"}]
+    sagent._turn_done = True
+    assert sagent._name_session() is None
+    assert server.requests == []
+
+
+def test_hostile_naming_reply_is_stored_clean(sagent, server, store):
+    long_title = "Title: \x1b[31m" + "t " * 60 + "\x07\x1b[0m"
+    long_summary = "Summary: \x1b[1m" + "s" * 400 + "\x1b[0m"
+    server.script = [{"text": "an answer"}, {"text": long_title + "\n" + long_summary}]
+    sagent.run_turn("what is the tallest mountain?")
+    data = json.loads(next(store.dir.glob("*.json")).read_text())
+    assert "\x1b" not in data["title"] and "\x1b" not in data["summary"] and "\x07" not in data["title"]
+    assert len(data["title"]) <= sessions.MAX_TITLE + 3 and data["title"].endswith("...")
+    assert len(data["summary"]) <= sessions.MAX_SUMMARY + 3 and data["summary"].endswith("...")
+    info = store.list()[0]
+    assert info.detail() == data["summary"] and "\x1b" not in info.detail()
+
+
+def test_client_exception_keeps_heuristic_title_and_does_not_raise(sagent, server, store):
+    real, calls = sagent.client, []
+
+    class FakeCompletions:
+        def create(self, **kw):
+            if kw.get("stream"):
+                return real.chat.completions.create(**kw)
+            calls.append(kw)
+            raise RuntimeError("client exploded")
+
+    class FakeClient:
+        chat = type("Chat", (), {"completions": FakeCompletions()})()
+
+        def with_options(self, **kw):
+            return self
+
+    sagent.client = FakeClient()
+    server.script = [{"text": "an answer"}]
+    sagent.run_turn("what is the tallest mountain?")
+    assert len(calls) == 1                              # one attempt, no retry
+    data = json.loads(next(store.dir.glob("*.json")).read_text())
+    assert data["title"] == "what is the tallest mountain" and "summary" not in data
+    assert [m["role"] for m in data["messages"]] == ["user", "assistant"]
+
+
+def test_naming_sends_only_the_first_exchange_truncated(sagent, server, store):
+    server.script = [{"text": "R" * 5000}, {"text": "Title: Big one\nSummary: Big reply."}]
+    sagent.run_turn("U" * 5000)
+    naming = server.requests[1]
+    text = naming["messages"][-1]["content"]
+    assert "U" * 1000 in text and "U" * 1001 not in text
+    assert "R" * 1000 in text and "R" * 1001 not in text
+    assert len(text) < 2100
+    data = json.loads(next(store.dir.glob("*.json")).read_text())
+    assert data["title"] == "Big one" and data["summary"] == "Big reply."
+    assert "Big one" in store.list()[0].label()
 
 
 def test_resume_and_sessions_say_saving_is_off(sagent, store, capsys):

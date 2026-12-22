@@ -9,6 +9,12 @@ pexpect = pytest.importorskip("pexpect")
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="pexpect needs a POSIX terminal")
 
 
+def last_chat(server):
+    """The last streaming (chat) request: after a new session's first turn there is also one plain
+    title/summary request, which is not streamed."""
+    return next(r for r in reversed(server.requests) if r.get("stream"))
+
+
 def spawn(tmp_path, server, *extra):
     home = tmp_path / "h"
     work = tmp_path / "w"
@@ -338,7 +344,7 @@ def test_agents_command_and_a_task_run_through_the_real_cli(tmp_path, server):
                      {"tool_calls": [{"name": "read_file", "args": {"path": "hello.txt"}}]}, {"text": "SUBREPORT it says hi"}, {"text": "parent summary"}]
     c.sendline("scout the file"); c.expect("subagent 'scout' started"); c.expect("subagent 'scout': read_file"); c.expect("parent summary"); c.expect("> ")
     assert "SUBREPORT" not in c.before                                  # the subagent's own text is not streamed
-    assert "SUBREPORT it says hi" in json.dumps(server.requests[-1]["messages"])
+    assert "SUBREPORT it says hi" in json.dumps(last_chat(server)["messages"])
     c.sendline("/exit"); c.expect(pexpect.EOF)
 
 
@@ -348,12 +354,13 @@ def test_p_mode_subagent_runs_and_a_project_agent_with_tools_is_declined(tmp_pat
     server.script = [{"tool_calls": [{"name": "task", "args": {"description": "a", "prompt": "p"}}]}, {"text": "explored"}, {"text": "first done"}]
     c, work, home = spawn(tmp_path, server, "--mode", "auto", "-p", "go")
     c.expect("first done"); c.expect(pexpect.EOF)
-    assert "explored" in json.dumps(server.requests[-1]["messages"])
+    assert "explored" in json.dumps(last_chat(server)["messages"])
     server.script = [{"tool_calls": [{"name": "task", "args": {"description": "a", "prompt": "p", "agent": "builder"}}]}, {"text": "gave up"}]
     c, work, home = spawn(tmp_path, server, "--mode", "auto", "-p", "go")
     c.expect("gave up"); c.expect(pexpect.EOF)
-    assert "did not allow the agent 'builder'" in json.dumps(server.requests[-1]["messages"])
-    assert len(server.requests) == 5                                    # first run: 3 requests, second: 2 (no subagent request)
+    assert "did not allow the agent 'builder'" in json.dumps(last_chat(server)["messages"])
+    # first run: 3 chat requests + 1 title/summary request, second: 2 + 1 (no subagent request)
+    assert len(server.requests) == 7
 
 
 # -- slice 2B part 2b: web tools ---------------------------------------------------------------------------------------------------------
@@ -363,13 +370,13 @@ def test_web_fetch_through_the_real_cli_needs_the_local_flag_for_a_local_server(
     server.script = list(script)
     c, work, home = spawn(tmp_path, server, "--mode", "auto")
     c.expect("> "); c.sendline("read the page"); c.expect("fetched it"); c.expect("> ")
-    assert "Refusing to fetch" in json.dumps(server.requests[-1]["messages"]) and site.requests == []
+    assert "Refusing to fetch" in json.dumps(last_chat(server)["messages"]) and site.requests == []
     c.sendline("/exit"); c.expect(pexpect.EOF)
 
     server.script = list(script)
     c, work, home = spawn(tmp_path, server, "--mode", "auto", "--allow-local-web")
     c.expect("> "); c.sendline("read the page"); c.expect("fetched it"); c.expect("> ")
-    sent = json.dumps(server.requests[-1]["messages"])
+    sent = json.dumps(last_chat(server)["messages"])
     assert "# Hello web" in sent and "Some body text." in sent and "[untrusted web content from" in sent and "[end untrusted content]" in sent
     assert len(site.requests) == 1 and site.requests[0]["headers"]["user-agent"].startswith("pycode/")
     c.sendline("/exit"); c.expect(pexpect.EOF)

@@ -367,6 +367,8 @@ pycode --no-session      # don't save this conversation
 
 Inside a session, `/resume` switches to another saved conversation of this folder. `/clear` starts a new session and leaves the old one on disk. On resume pycode repairs or trims a broken history (a tool call with no answer, two user messages in a row, a dangling last prompt) and says what it dropped; if nothing usable is left it refuses with a message. Which files the model has read is **not** restored, so it must read a file again before editing it. Shell-made changes and checkpoints are not part of a session.
 
+**Titles and summaries in the picker.** A saved session stores a title made locally from its first prompt; after the first completed turn of a new session, one short extra model call asks the model for a title and a one-line summary (two lines, `Title: ...` and `Summary: ...`), which are sanitized, clamped and stored in the session file. The `/resume`, `/chats` and `pycode --resume` pickers show the title and, dimmed under it, the summary. Any failure keeps the local title and stores no summary. Set `"chats_summary": false` in `~/.pycode/config.json` to skip the model call (local title only); `--no-session` and `"save_sessions": false` skip it too.
+
 ## Project instructions
 
 See "Memory files" above: notes in `PYCODE.md` (or `AGENTS.md` / `CLAUDE.md`) in the project root are added to the system prompt.

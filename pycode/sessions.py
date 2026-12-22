@@ -3,8 +3,9 @@
 
 A session file holds the messages (without the system prompt, which is rebuilt on resume so it
 reflects the current memory files and git state), the provider and model names, the working
-directory, the to-do list and a short title made from the first prompt. It never holds the API
-key. Files are readable only by you.
+directory, the to-do list and a short title made from the first prompt (plus, once a model has
+named the session, a model-made title and one-line summary). It never holds the API key. Files
+are readable only by you.
 """
 import hashlib
 import os
@@ -88,13 +89,47 @@ def make_title(first_prompt, limit=MAX_TITLE):
     text = text.strip(" ,;:-")
     if not text:
         return None
-    if len(text) > limit:
-        cut = text[:limit]
+    return clamp(text, limit)
+
+
+def clamp(text, limit):
+    """`text` cut to `limit` characters plus "...", backtracking to the last space only when the cut
+    lands mid-word (the character at `limit` is neither a space nor the end). Idempotent: a text
+    already clamped to `limit` is returned unchanged."""
+    if len(text) <= limit or (text.endswith("...") and len(text) <= limit + 3):
+        return text
+    cut = text[:limit]
+    if text[limit] != " ":
         space = cut.rfind(" ")
         if space >= limit // 2:
             cut = cut[:space]
-        text = cut.rstrip(" ,;:-") + "..."
-    return text
+    return cut.rstrip(" ,;:-") + "..."
+
+
+MAX_SUMMARY = 120          # the summary line under a picker entry: one sentence
+
+
+def _clean_summary(text):
+    """A stored or model-made summary made safe: one clean line, at most MAX_SUMMARY + 3 characters, or None.
+    Idempotent, so reading back a stored summary never shortens it again."""
+    cleaned = _clean_line(text) if isinstance(text, str) else ""
+    return cleaned[:MAX_SUMMARY + 3] if cleaned else None
+
+
+def parse_title_summary(reply):
+    """(title, summary) from a model reply of the form "Title: ..." / "Summary: ...".
+
+    Strict: only lines starting with those prefixes count (case-insensitive), each is sanitized
+    with _clean_line and clamped; a missing, empty or unusable line gives None. Never raises."""
+    title = summary = None
+    for raw in str(reply or "").splitlines():
+        line = _clean_line(raw)
+        low = line.lower()
+        if title is None and low.startswith("title:"):
+            title = clamp(line[len("title:"):].strip(" :,-"), MAX_TITLE) or None
+        elif summary is None and low.startswith("summary:"):
+            summary = clamp(line[len("summary:"):].strip(" :,-"), MAX_SUMMARY) or None
+    return title, summary
 
 
 def project_hash(root):
@@ -110,6 +145,7 @@ class SessionInfo:
         self.first_prompt = data.get("first_prompt", "")
         title = data.get("title")
         self.title = _clean_line(title) if isinstance(title, str) and title.strip() else None
+        self.summary = _clean_summary(data.get("summary"))
         self.count = len(data.get("messages", []))
         self.model = data.get("model", "")
         self.provider = data.get("provider", "")
@@ -126,6 +162,10 @@ class SessionInfo:
         goal = f"  goal: {objective[:60]}" if objective and not repeats else ""
         return f"{when}  {self.count:>3} msgs  {first or '(no prompt)'}{goal}"
 
+    def detail(self):
+        """The model-made summary as one line to print under the entry, or None (label() stays one line)."""
+        return self.summary or None
+
 
 class SessionStore:
     def __init__(self, root, base=None, keep=KEEP):
@@ -140,11 +180,25 @@ class SessionStore:
         return self.dir / f"{sid}.json"
 
     # -- writing ------------------------------------------------------------------------
-    def save(self, sid, messages, provider, model, todos, first_prompt, created=None, execution_state=None):
-        """Write the session atomically. `messages` must not include the system prompt."""
+    def save(self, sid, messages, provider, model, todos, first_prompt, created=None, execution_state=None,
+             title=None, summary=None):
+        """Write the session atomically. `messages` must not include the system prompt.
+
+        `title`/`summary` are the model-made ones (untrusted: sanitized here too); None keeps what
+        the file already has, so a later save never drops them, and the heuristic title is the fallback."""
+        title = clamp(_clean_line(title), MAX_TITLE) or None if isinstance(title, str) else None
+        summary = _clean_summary(summary)
+        previous = config.load_json(self.path(sid))
+        if title is None and isinstance(previous.get("title"), str) and previous["title"].strip():
+            title = _clean_line(previous["title"]) or None
+        if summary is None:
+            summary = _clean_summary(previous.get("summary"))
         data = {"version": VERSION, "id": sid, "created": created or time.time(), "updated": time.time(),
                 "cwd": str(self.root), "provider": provider, "model": model, "first_prompt": first_prompt,
-                "title": make_title(first_prompt), "todos": todos, "messages": images.strip_for_save(messages)}
+                "title": title or make_title(first_prompt), "todos": todos,
+                "messages": images.strip_for_save(messages)}
+        if summary:
+            data["summary"] = summary
         if execution_state:
             data["execution_state"] = execution_state
         target = self.path(sid)
@@ -184,13 +238,18 @@ class SessionStore:
         return found[0] if found else None
 
 
-def pick(infos, input_fn, print_fn):
-    """Show a numbered list and return the chosen SessionInfo, or None (cancel / no input)."""
+def pick(infos, input_fn, print_fn, detail_fn=None):
+    """Show a numbered list and return the chosen SessionInfo, or None (cancel / no input).
+
+    `detail_fn` prints the summary line under an entry (the dimmed line); without it, `print_fn` is used."""
     if not infos:
         return None
     shown = infos[:20]
     for i, s in enumerate(shown, 1):
         print_fn(f"{i:>2}. {s.label()}")
+        detail = s.detail()
+        if detail:
+            (detail_fn or print_fn)(f"    {detail}")
     try:
         ans = input_fn("Resume which one? (number, Enter to cancel): ").strip()
     except (EOFError, KeyboardInterrupt):
