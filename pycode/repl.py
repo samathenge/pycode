@@ -20,24 +20,26 @@ from .providers import PROVIDERS, make_client, prompt_custom, resolve, save_prov
 from .ui import escape
 
 HELP = """[bold]Commands[/]
+
+[bold]Getting started[/]
   /help                  show this help
-  /mode ask|edits|auto|plan   permission mode (ask = confirm edits+shell, edits = auto-accept edits,
+  /mode ask|edits|auto|plan    permission mode (ask = confirm edits+shell, edits = auto-accept edits,
                          auto = no prompts, plan = read-only: the model investigates and proposes a plan)
   /plan                  shortcut for /mode plan
-  /auto \\[off]           hands-off: no prompts and no command output on screen, just short progress lines; /auto off goes back to ask
-  /log \\[n]              list what the model ran (newest last); /log <number> shows one action in full
-  /undo                  roll back the file changes of your last prompt (write_file/edit_file only)
-  /checkpoints           list the prompts that changed files (kept across restarts, newest last)
+  /clear                 reset the conversation (starts a new saved session)
+  /exit                  quit
+
+[bold]Modes and permissions[/]
+  /auto \\[off]            hands-off: no prompts and no command output on screen, just short progress lines; /auto off goes back to ask;
+                         asks whether to keep auto as the default for every start
+  /ask                   back to ask mode (asks before edits and commands); same default question; /ask <rule> adds an always-ask rule
   /permissions           show allow/ask/deny rules and where each came from; /permissions rm <rule> removes one
-  /allow <rule> \\[project|local|user]   always allow, e.g. /allow bash(git status*)  or  /allow edit_file
-  /deny <rule> \\[project|local|user]    always block, e.g. /deny bash(git push*)
-  /ask <rule> \\[project|local|user]     always ask first, even if an allow rule or the mode would let it through
-  /context               show how full the conversation is, plus session token totals (and cost if "pricing" is set)
-  /metrics               show per-turn tokens, time and cost for this session (cost needs "pricing" in the config)
-  /vision \\[on|off]      attach @image files to your prompts (only for vision-capable models); /vision alone shows the state
-  /window <tokens>       set the model's context size and show where it came from (also: --window, providers.<name>.window or context_window in the config)
-  /compact \\[focus]       summarize older conversation to free context
-  /jobs                  list background jobs; /kill <id> stops one
+  /allow <rule> \\[project|local|user]    always allow, e.g. /allow bash(git status*)  or  /allow edit_file
+  /deny <rule> \\[project|local|user]     always block, e.g. /deny bash(git push*)
+  /ask <rule> \\[project|local|user]      always ask first, even if an allow rule or the mode would let it through
+  /trust                 review and trust this project's hooks, allow rules and MCP servers (asks once; /hooks trust does the same)
+
+[bold]Provider and model[/]
   /models \\[filter]       list the models your provider offers
   /model <name>          switch model (this session only)
   /provider <name>       switch provider (this session only)
@@ -45,25 +47,41 @@ HELP = """[bold]Commands[/]
   /save                  make the current provider and model your default
   /test                  check what your provider supports (plain, streaming, tool calling, usage)
   /debug                 toggle printing of every HTTP request and response (secrets redacted)
+  /vision \\[on|off]       attach @image files to your prompts (only for vision-capable models); /vision alone shows the state
+  /window <tokens>       set the model's context size and show where it came from (also: --window, providers.<name>.window or context_window in the config)
+
+[bold]Context and history[/]
+  /context               show how full the conversation is, plus session token totals (and cost if "pricing" is set)
+  /metrics               show per-turn tokens, time and cost for this session (cost needs "pricing" in the config)
+  /compact \\[focus]       summarize older conversation to free context
+  /log \\[n]              list what the model ran (newest last); /log <number> shows one action in full
+  /undo                  roll back the file changes of your last prompt (write_file/edit_file only)
+  /checkpoints           list the prompts that changed files (kept across restarts, newest last)
   /todos                 show the model's current to-do list
-  /init                  have the model explore the project and write a PYCODE.md for it
-  /memory                show which memory files (PYCODE.md) are loaded
+  /jobs                  list background jobs; /kill <id> stops one
+
+[bold]Conversations and files[/]
   /resume                pick an earlier conversation from this folder to continue (same as /chats)
   /chats                 pick a previous conversation to continue (same picker as /resume)
   /sessions              list this folder's saved conversations; /sessions clear moves them to the Trash
+  /memory                show which memory files (PYCODE.md) are loaded
+  /init                  have the model explore the project and write a PYCODE.md for it
+
+[bold]Skills, agents and search[/]
   /commands              list your custom slash commands (markdown files in .pycode/commands)
-  /skills \\[name]       list skills (folders with a SKILL.md) and their state; /skills <name> shows one in full; /<name> \\[args] runs a skill
+  /skills \\[name]        list skills (folders with a SKILL.md) and their state; /skills <name> shows one in full; /<name> \\[args] runs a skill
   /skill install <source>  install a skill from GitHub (owner/repo, owner/repo/path, a github.com URL) or a local folder; asks first
   /skill update <name>   look for a newer version of an installed skill (never automatic); /skill remove <name> moves it to the Trash
   /agents                list the subagents the task tool can use (built-in and your own) and their state
-  /search                show the web_search setup; /search backend <name> [url]; /search key [backend] (hidden input)
+  /search                show the web_search setup; /search backend <name> \\[url]; /search key \\[backend] (hidden input)
+
+[bold]Hooks and MCP[/]
   /hooks                 list configured hooks and whether each is active
-  /trust                 review and trust this project's hooks, allow rules and MCP servers (asks once; /hooks trust does the same)
   /mcp                   list MCP servers and their state; /mcp restart <name>; /mcp tools \\[name] shows the tools a server offers
                          /mcp add <name> \\[--user|--project|--local] -- <command> \\[args]   add a server (asks before writing); /mcp remove <name>; /mcp logs <name>
+
+[bold]Updating[/]
   /update                check for a newer pycode and show the command to install it (never runs it)
-  /clear                 reset the conversation (starts a new saved session)
-  /exit                  quit
 
 [bold]Output keys[/] (in ~/.pycode/config.json): "markdown" (false = plain replies), "spinner" (false = no thinking indicator),
   "usage_line" (false = no per-turn token line), "pricing" {"input_per_million": n, "output_per_million": n} (your own prices; shows cost),
@@ -72,8 +90,8 @@ HELP = """[bold]Commands[/]
 [dim]Input line: Enter sends; Alt+Enter or Ctrl+J adds a line (or end a line with \\); Up/Down and Ctrl+R browse history; / and @ complete (Tab opens the list);
 On Windows Ctrl+V and right-click paste (Ctrl+Shift+V is handled by Windows Terminal itself).
 Ctrl+C clears the line (twice on an empty line exits); Ctrl+D on an empty line exits. History is never kept for lines that look like secrets.[/]
-[dim]Ctrl-C interrupts the current turn. Mention files with @path (or @"a path with spaces") to include them in your message.
-Start a line with "# " to save a note to your PYCODE.md. Rules: bash(<pattern>), edit_file(<path pattern>), or just a tool name.[/]"""
+[dim]Mention files with @path (or @"a path with spaces") to include them in your message. Start a line with "# " to save a note to your PYCODE.md.
+Rules: bash(<pattern>), edit_file(<path pattern>), or just a tool name.[/]"""
 
 
 def switch_provider(agent, provider, url, key, model):
@@ -369,6 +387,31 @@ def _ask_yes(prompt):
         return ui.console.input(prompt).strip().lower() in ("y", "yes")
     except (EOFError, KeyboardInterrupt):
         return False
+
+
+def _offer_default_mode(agent, mode):
+    """After /auto or /ask: ask whether `mode` should be the default for every start.
+    y saves "mode" in ~/.pycode/config.json; no leaves it alone, except that a saved "auto" is changed back to "ask"
+    so a previous yes can be reversed. Never raises."""
+    c = ui.console
+    cfg = config.load_config()
+    try:
+        ans = c.input(f"Keep {mode} mode as the default for every start? \\[y/N] ").strip().lower()
+    except (EOFError, KeyboardInterrupt, Exception):      # no terminal to ask on: treated as no
+        ans = ""
+    if ans in ("y", "yes"):
+        cfg["mode"] = mode
+        config.write_config(cfg)
+        c.print(f"[dim]Saved: pycode will start in {mode} mode (\"mode\" in ~/.pycode/config.json).[/]",
+                markup=False, highlight=False)
+    elif mode == "auto" and cfg.get("mode") == "auto":
+        cfg["mode"] = "ask"
+        config.write_config(cfg)
+        c.print("[dim]Not saved: auto mode is no longer the default (\"mode\" is ask in ~/.pycode/config.json) and applies "
+                "to this session only; type /auto each start to use it again.[/]", markup=False, highlight=False)
+    else:
+        c.print(f"[dim]Not saved: {mode} mode applies to this session only; type /{mode} each start to use it again.[/]",
+                markup=False, highlight=False)
 
 
 def mcp_add(agent, rest):
@@ -690,8 +733,14 @@ def handle_command(agent, line):
             agent.set_quiet(True)
             c.print("Auto on: no prompts, and commands and their output are not shown. Deny rules, the delete guard and hooks still apply; "
                     "/log shows everything that ran, /undo reverts file edits, /auto off turns it off.", markup=False, highlight=False)
+            _offer_default_mode(agent, "auto")
         else:
             c.print("Usage: /auto  or  /auto off")
+    elif cmd == "ask" and not rest:
+        agent.mode = "ask"
+        agent.set_quiet(False)
+        c.print("Mode: ask (the model asks before editing files or running commands).")
+        _offer_default_mode(agent, "ask")
     elif cmd == "log":
         from . import actionlog
         acts = actionlog.actions(agent.messages)

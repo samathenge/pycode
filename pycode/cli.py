@@ -72,6 +72,12 @@ def default_window(cfg, provider, base_url, args):
     return resolve_window(cfg, provider, base_url, args)[0]
 
 
+def saved_auto_quiet(args, cfg, out=None):
+    """A saved "mode": "auto" in the config (from the /auto prompt) means auto mode by default: the interactive
+    session starts quiet, exactly like typing /auto. --mode, -p and JSON output are not affected."""
+    return not args.mode and cfg.get("mode") == "auto" and out is None and not args.prompt
+
+
 def settle_window(agent, quiet=False):
     """When no window was configured, ask the server once (best effort); else say once that the size is a guess."""
     if agent.window_source != "assumed":
@@ -192,6 +198,10 @@ def _run(args, cfg, out, holder):
     agent.verify = not args.no_verify and bool(cfg.get("verify", True)) and out is None
     settle_window(agent, quiet=out is not None or bool(args.prompt))      # -p: stdout carries only the reply
     agent.apply_output_config(cfg)
+    # A saved "mode": "auto" in the config (from the /auto prompt) means auto mode by default: set quiet so it
+    # matches typing /auto. A --mode auto flag does not, as before.
+    if saved_auto_quiet(args, cfg, out):
+        agent.set_quiet(True)
     if out is not None:
         agent.stream_output = False         # the reply goes to JSON, not to the screen
         agent.no_prompt = True

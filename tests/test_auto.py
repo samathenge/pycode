@@ -35,8 +35,9 @@ def test_auto_bad_argument(agent, cap):
 
 
 def test_quiet_hides_commands_and_output_but_runs_them_without_prompting(agent, server, ws, cap, monkeypatch):
-    monkeypatch.setattr(ui.console, "input", lambda *a, **k: pytest.fail("must not prompt in auto"))
+    monkeypatch.setattr(ui.console, "input", lambda *a, **k: "n")       # the /auto default-mode question
     repl.handle_command(agent, "/auto")
+    monkeypatch.setattr(ui.console, "input", lambda *a, **k: pytest.fail("must not prompt in auto"))
     server.script = [{"tool_calls": [{"name": "bash", "args": {"command": "echo SECRETMARKER123"}}]},
                      {"tool_calls": [{"name": "write_file", "args": {"path": "a.txt", "content": "hi\n"}}]},
                      {"text": "Finished."}]
@@ -116,3 +117,42 @@ def test_help_lists_new_commands(agent, cap):
     repl.handle_command(agent, "/help")
     t = out(cap)
     assert "/auto" in t and "/log" in t
+
+
+def test_auto_prompt_yes_saves_mode_as_default(agent, cap, monkeypatch):
+    from pycode import config
+    monkeypatch.setattr(ui.console, "input", lambda *a, **k: "y")
+    repl.handle_command(agent, "/auto")
+    assert config.load_config().get("mode") == "auto"
+    assert "Saved" in out(cap)
+
+
+def test_ask_prompt_yes_saves_ask_as_default(agent, cap, monkeypatch):
+    from pycode import config
+    config.write_config({"mode": "auto"})
+    monkeypatch.setattr(ui.console, "input", lambda *a, **k: "y")
+    repl.handle_command(agent, "/ask")
+    assert agent.mode == "ask" and ui.quiet is False
+    assert config.load_config().get("mode") == "ask"
+
+
+def test_auto_prompt_no_does_not_save_and_clears_a_previous_saved_auto(agent, cap, monkeypatch):
+    from pycode import config
+    monkeypatch.setattr(ui.console, "input", lambda *a, **k: "n")
+    repl.handle_command(agent, "/auto")
+    assert "mode" not in config.load_config()
+    config.write_config({"mode": "auto"})
+    repl.handle_command(agent, "/auto")
+    assert config.load_config().get("mode") == "ask"
+    assert agent.mode == "auto"                 # this session stays in auto
+
+
+def test_saved_auto_starts_quiet_only_for_interactive_runs():
+    import argparse
+    from pycode import cli
+    ns = argparse.Namespace(mode=None, prompt=None)
+    assert cli.saved_auto_quiet(ns, {"mode": "auto"}) is True
+    assert cli.saved_auto_quiet(ns, {"mode": "ask"}) is False
+    assert cli.saved_auto_quiet(argparse.Namespace(mode="auto", prompt=None), {"mode": "auto"}) is False   # flag wins
+    assert cli.saved_auto_quiet(argparse.Namespace(mode=None, prompt="hi"), {"mode": "auto"}) is False     # -p
+    assert cli.saved_auto_quiet(ns, {"mode": "auto"}, out=object()) is False                              # JSON
