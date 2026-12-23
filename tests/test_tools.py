@@ -140,8 +140,12 @@ def test_background_jobs(ws):
     out = T.t_bash(ws, "echo started; sleep 30", background=True)
     jid = "bg1"
     assert jid in out
-    time.sleep(0.5)
-    o = T.t_bash_output(ws, jid)
+    # Wait for the first line instead of a fixed sleep: starting a shell on a busy Windows machine can take seconds.
+    o = ""
+    deadline = time.time() + 15
+    while "started" not in o and time.time() < deadline:
+        time.sleep(0.2)
+        o += T.t_bash_output(ws, jid)
     assert "running" in o and "started" in o
     assert "no new output" in T.t_bash_output(ws, jid)
     assert "exited" in T.t_bash_kill(ws, jid)
