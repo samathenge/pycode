@@ -11,6 +11,7 @@ from rich.panel import Panel
 
 from . import __version__, commands, config, hooks, inputline, mcp, mcpconfig, memory, permissions, render, sessions, settings, skillinstall, skills, trust, ui, update_check
 from . import agents as agents_mod
+from . import style
 from . import context as ctx_mod
 from . import websearch
 from . import execution_state as estate
@@ -55,6 +56,7 @@ HELP = """[bold]Commands[/]
   /metrics               show per-turn tokens, time and cost for this session (cost needs "pricing" in the config)
   /compact \\[focus]       summarize older conversation to free context
   /log \\[n]              list what the model ran (newest last); /log <number> shows one action in full
+  /last                  show the full output of the latest tool call (kept in memory only)
   /undo                  roll back the file changes of your last prompt (write_file/edit_file only)
   /checkpoints           list the prompts that changed files (kept across restarts, newest last)
   /todos                 show the model's current to-do list
@@ -86,6 +88,7 @@ HELP = """[bold]Commands[/]
 [bold]Output keys[/] (in ~/.pycode/config.json): "markdown" (false = plain replies), "spinner" (false = no thinking indicator),
   "usage_line" (false = no per-turn token line), "pricing" {"input_per_million": n, "output_per_million": n} (your own prices; shows cost),
   "cache_discount" (what a cached input token costs as a fraction of a normal one, e.g. 0.1; used for the cost when your provider reports cached tokens).
+  "ui_style" ("rich" or "plain"), "ui_accent" ("#RRGGBB" for the pycode label; try a darker one on light themes).
   Ctrl+C interrupts a turn. pycode -p "..." --output-format json|stream-json prints JSON for scripts.
 [dim]Input line: Enter sends; Alt+Enter or Ctrl+J adds a line (or end a line with \\); Up/Down and Ctrl+R browse history; / and @ complete (Tab opens the list);
 On Windows Ctrl+V and right-click paste (Ctrl+Shift+V is handled by Windows Terminal itself).
@@ -145,7 +148,7 @@ def _scope_split(rest):
 BUILTIN_COMMANDS = frozenset({
     "exit", "quit", "help", "clear", "mode", "plan", "model", "models", "test", "debug", "save", "custom", "provider", "compact",
     "context", "window", "vision", "undo", "checkpoints", "permissions", "allow", "deny", "ask", "todos", "memory", "init", "resume", "chats",
-    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log", "skills", "skill", "mcp", "metrics", "update"})
+    "sessions", "jobs", "kill", "commands", "hooks", "trust", "agents", "search", "auto", "log", "last", "skills", "skill", "mcp", "metrics", "update"})
 
 
 def command_grants(agent, cmd):
@@ -741,6 +744,8 @@ def handle_command(agent, line):
         agent.set_quiet(False)
         c.print("Mode: ask (the model asks before editing files or running commands).")
         _offer_default_mode(agent, "ask")
+    elif cmd == "last":
+        style.print_last(agent.api_key)
     elif cmd == "log":
         from . import actionlog
         acts = actionlog.actions(agent.messages)
@@ -749,11 +754,15 @@ def handle_command(agent, line):
         elif rest.isdigit():
             n = int(rest)
             if 1 <= n <= len(acts):
+                if style.active() and acts[n - 1]["say"]:
+                    c.print("| " + style.redact(acts[n - 1]["say"], agent.api_key), style="dim", markup=False, highlight=False)
                 c.print(actionlog.detail(acts[n - 1]), markup=False, highlight=False)
             else:
                 c.print(f"There are {len(acts)} actions; use /log 1 to /log {len(acts)}.")
         else:
             for a in acts[-30:]:
+                if style.active() and a["say"]:
+                    c.print("     | " + style.redact(a["say"], agent.api_key), style="dim", markup=False, highlight=False)
                 c.print(actionlog.one_line(a), markup=False, highlight=False)
             if len(acts) > 30:
                 c.print(f"({len(acts) - 30} earlier actions not shown; /log <number> shows one in full)", markup=False, highlight=False)

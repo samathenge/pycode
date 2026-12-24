@@ -212,6 +212,14 @@ Priority: command-line flags > environment variables > config file > defaults. P
 
 One turn is limited to `max_steps` model/tool rounds: `"max_steps": 80` in the config, or `--max-steps 80` (the flag wins), from 5 to 200; the default is 40. It does not change a subagent's own limit.
 
+### Terminal look
+
+Replies start with `✦ pycode`, the model's running commentary is shortened to two dim lines, and each tool call gets one
+row with its status and time. `/last` shows the full output of the latest call.
+
+In `~/.pycode/config.json`: `"ui_style": "plain"` restores the old look; `"ui_accent": "#336699"` changes the label
+colour (useful on light backgrounds). `-p`, JSON and piped output are unaffected.
+
 ## Tools the model gets
 
 `read_file`, `write_file`, `edit_file` (exact string replace), `list_dir`, `glob`, `grep`, `bash` (with `background` mode), `bash_output`, `bash_kill`, `delete_file`, `todo_write` (the model's to-do list), `task` (run a subagent), `skill` (load a skill; see "Skills"), `web_fetch` and `web_search` (ask first; see "Web tools"), and `exit_plan_mode` (plan mode only).

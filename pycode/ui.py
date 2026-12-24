@@ -8,6 +8,12 @@ console = Console()
 
 quiet = False   # /auto: hide tool-call lines, command previews and command output; show short progress only
 
+# the calmer look (see style.py). Off by default so -p, pipes, subprocesses and tests keep the plain output.
+rich_ui = False
+accent = "#FDFBD4"
+secrets = set()     # known keys/tokens, redacted from anything style.py prints
+last = None         # (tool name, output) of the latest tool call, for /last. Memory only.
+
 # C0 controls (except \t and \n), DEL and the C1 range (which includes the 8-bit CSI and OSC introducers).
 # Removing ESC, BEL and the C1 introducers is enough to make any escape or OSC sequence inert text, even when
 # a sequence is split across streamed chunks.

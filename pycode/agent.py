@@ -15,7 +15,7 @@ from . import config, sessions
 from . import gitinfo, images, memory, mentions, metrics, promptcache, skills
 from . import todos as todos_mod
 from . import tools as T
-from . import render, ui
+from . import render, style, ui
 from . import execution_state as estate
 from . import verification
 from .errors import ToolError
@@ -429,6 +429,9 @@ class Agent:
         self.model_calls += 1
         shown = self.stream_output
         out = render.ReplyStream(ui.console, rerender=self.markdown and self._visible() and render.can_redraw(ui.console)) if shown else None
+        if out is not None and style.active():
+            out.styled, out.key = True, self.api_key
+            out.rerender = self.markdown and self._visible() and render.can_redraw(ui.console)
         spin = render.Indicator(ui.console, self.spinner and self._visible())
         spin.start()
         text, calls, usage = "", {}, None
@@ -467,7 +470,7 @@ class Agent:
         finally:
             spin.stop()
         if out is not None:
-            out.finish()
+            out.finish(narration=bool(calls))
         if usage and getattr(usage, "prompt_tokens", None):
             self._last_usage = usage
             self.last_prompt_tokens = usage.prompt_tokens
@@ -577,7 +580,7 @@ class Agent:
         return list(T.TOOLS)
 
     def _announce(self, name, summary):
-        if ui.quiet:
+        if ui.quiet or style.active():       # styled: the step row says it
             return
         ui.console.print(f"[bold cyan]> {name}[/] [dim]{escape(summary)}[/]")
 
@@ -613,8 +616,16 @@ class Agent:
         return (self._run_task(args) if name == "task" else self._run_skill(args) if name == "skill"
                 else T.TOOLS[name][0](self.ws, **args))
 
+    _ran_for = _full_result = None
+
     def exec_tool(self, call):
+        self._ran_for = None                 # seconds the tool itself took; None if it never ran
         result = self._exec_tool(call)
+        name = str(call.get("name", ""))
+        style.remember(name, self._full_result or result, self.api_key)
+        self._full_result = None
+        if style.active() and name != "exit_plan_mode":
+            style.print_step(self, name, _args_of(call), result, self._ran_for, self.api_key)
         if self.events:
             self.events("tool", str(call.get("name", ""))[:100], _tool_ok(result))
         return result
@@ -638,14 +649,16 @@ class Agent:
         if name == "exit_plan_mode":
             return self._plan_approval(str(args.get("plan", "")))
         if name == "bash" and self.block_shell_delete and T.looks_like_delete(str(args.get("command", ""))):
-            ui.console.print("[red]Blocked: that command looks like it deletes files permanently.[/]")
+            if not style.active():
+                ui.console.print("[red]Blocked: that command looks like it deletes files permanently.[/]")
             return (f"Blocked: this command looks like it deletes files permanently, which is not allowed. "
                     f"Use the delete_file tool instead, which moves items to the {T.BIN_NAME} so they can be restored. "
                     f"If this was a false alarm, rephrase the command.")
         try:
             T.precheck(self.ws, name, args)
         except ToolError as e:
-            ui.console.print(f"[red]{escape(str(e))}[/]")
+            if not style.active():
+                ui.console.print(f"[red]{escape(str(e))}[/]")
             return f"Error: {e}"
         except KeyError as e:
             return f"Error: missing argument {e}"
@@ -653,14 +666,24 @@ class Agent:
         if self.hooks and self.hooks.has("PreToolUse"):
             pre = self.hooks.pre_tool(name, args, call.get("id"), agent=self.agent_name)
             if pre.blocked:
-                ui.console.print(f"[red]Blocked by a hook: {escape(pre.reason[:300])}[/]")
+                if not style.active():
+                    ui.console.print(f"[red]Blocked by a hook: {escape(pre.reason[:300])}[/]")
                 return f"Error: a PreToolUse hook blocked this call: {pre.reason}"
             hook_decision, hook_context = pre.decision, pre.additional_context
         ok, reason = self.approve(name, args, hook_decision)
         if not ok:
             return reason
+        started = time.monotonic()
         try:
-            if ui.quiet and name not in ("task", "skill"):       # these can print or ask: no spinner over them
+            if style.active():
+                spin = render.Indicator(ui.console, self.spinner and self.stream_output and name not in ("task", "skill"))
+                if spin.enabled:
+                    spin.start(style.running_label(self, name, args, self.api_key))
+                try:
+                    result = self._invoke(name, args)
+                finally:
+                    spin.stop()
+            elif ui.quiet and name not in ("task", "skill"):       # these can print or ask: no spinner over them
                 with ui.console.status(f"[dim]{escape(self._activity(name, args))}...[/]"):
                     result = self._invoke(name, args)
             elif not ui.quiet and name not in ("task", "skill") and self.spinner and self._visible():
@@ -680,6 +703,7 @@ class Agent:
             raise
         except Exception as e:  # keep the loop alive on any tool failure
             result = f"Error: {type(e).__name__}: {e}"
+        self._ran_for = time.monotonic() - started
         if hook_context:
             result += "\n\n[Context added by a PreToolUse hook]\n" + hook_context
         if self.hooks and self.hooks.has("PostToolUse"):
@@ -692,6 +716,7 @@ class Agent:
             self.steps.append(name)
         elif name in ("bash_output", "bash_kill") or (name == "bash" and result.startswith("Started background")):
             ui.console.print(f"[dim]{escape(T.clip(result, 800))}[/]", highlight=False)
+        self._full_result = result
         return T.clip(result, T.output_limit(name))
 
     def _repair(self):
@@ -713,6 +738,7 @@ class Agent:
 
     def reset(self):
         """Start a fresh conversation (and a fresh saved session; the old one stays on disk)."""
+        ui.last = None
         self.skill_used = {}
         self.messages = [{"role": "system", "content": build_system_prompt(self.ws)}]
         self.calib, self.last_prompt_tokens = 1.0, None

@@ -13,7 +13,8 @@ def actions(messages):
     for m in messages:
         if not isinstance(m, dict) or m.get("role") != "assistant":
             continue
-        for tc in m.get("tool_calls") or []:
+        said = m.get("content") if isinstance(m.get("content"), str) else ""
+        for i, tc in enumerate(m.get("tool_calls") or []):
             fn = tc.get("function") or {}
             try:
                 args = json.loads(fn.get("arguments") or "{}")
@@ -22,7 +23,7 @@ def actions(messages):
             except ValueError:
                 args = {"arguments": str(fn.get("arguments"))}
             res = results.get(tc.get("id"))
-            out.append({"n": len(out) + 1, "name": fn.get("name", "?"), "args": args,
+            out.append({"n": len(out) + 1, "say": said.strip() if i == 0 else "", "name": fn.get("name", "?"), "args": args,
                         "result": res if isinstance(res, str) else ("" if res is None else str(res))})
     return out
 

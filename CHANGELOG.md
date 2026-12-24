@@ -13,6 +13,11 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 - `--check-update` and `/update` said "Could not check for updates" when pycode was already the newest version: a successful check that finds nothing newer now returns the installed version, so only a failed fetch is reported as "could not check".
 - The update check no longer fails on slow connections: it reads PyPI's Simple JSON page (a few KB instead of the 86 KB project JSON), the quiet startup check gets 8 seconds, `--check-update` and `/update` get 15, and a failed manual check says why (`Could not check for updates (timed out).`).
 
+## [0.4.0b21]
+
+### Added
+- Calmer terminal UI, part A: answer label, shortened narration, one row per tool call, `/last`, `ui_style`, `ui_accent`.
+
 ## [0.4.0b20]
 
 ### Added

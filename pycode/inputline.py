@@ -155,7 +155,7 @@ def make_history(path=None, limit=HISTORY_LIMIT):
 BUILTIN_DESCRIPTIONS = {
     "help": "show help", "exit": "quit", "quit": "quit (same as /exit)", "clear": "reset the conversation",
     "mode": "set the permission mode: ask, edits, auto or plan", "plan": "read-only plan mode", "auto": "hands-off quiet mode (/auto off to leave)",
-    "log": "list what the model ran", "undo": "roll back the file changes of your last prompt", "checkpoints": "list prompts that changed files",
+    "log": "list what the model ran", "last": "full output of the latest tool call", "undo": "roll back the file changes of your last prompt", "checkpoints": "list prompts that changed files",
     "permissions": "show allow/ask/deny rules", "allow": "always allow a tool or command pattern", "deny": "always block a pattern",
     "ask": "always ask first for a pattern", "context": "show how full the conversation is", "metrics": "tokens, time and cost per turn", "vision": "attach @image files (vision models)",
     "window": "set the model's context size", "compact": "summarize older conversation to free context", "jobs": "list background jobs",

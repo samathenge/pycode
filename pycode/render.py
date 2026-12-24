@@ -16,7 +16,7 @@ from rich.spinner import Spinner
 from rich.syntax import Syntax
 from rich.text import Text
 
-from . import ui
+from . import style, ui
 
 
 # -- helpers ---------------------------------------------------------------------------------------------
@@ -98,28 +98,68 @@ def rows_for(text, width):
 class ReplyStream:
     """Prints a reply as it streams (plain, untrusted-safe); finish() swaps it for a Markdown rendering when that is safe."""
 
-    def __init__(self, console, rerender=False):
+    def __init__(self, console, rerender=False, styled=False, key=None):
         self.console, self.rerender = console, bool(rerender)
+        self.styled, self.key = bool(styled), key
         self.text = ""          # sanitized text shown so far
         self.any = False
 
     def feed(self, chunk):
         if not chunk:
             return
-        self.any = True
         safe = ui.sanitize(chunk)
+        if self.styled and not self.text:
+            safe = safe.lstrip("\n") if safe.strip() else ""     # no label for a reply that is only blank space
         if not safe:
             return
+        self.any = True
+        if self.styled and not self.text:        # the label goes out first; finish() removes it again for narration
+            self.console.print()
+            self.console.print(style.label())
         self.text += safe
         # soft_wrap lets the terminal wrap, so the row count used for the erase is reliable
-        self.console.print(safe, end="", markup=False, highlight=False, **({"soft_wrap": True} if self.rerender else {}))
+        self.console.print(safe, end="", markup=False, highlight=False, **({"soft_wrap": True} if self.rerender or self.styled else {}))
 
-    def finish(self):
+    def finish(self, narration=False):
+        """narration: the reply ended in a tool call, so (styled only) it is shrunk to two dim lines."""
         if not self.any:
             return
         self.console.print()
-        if self.rerender and self.text.strip():
+        if self.styled:
+            if self.text and can_redraw(self.console):
+                self._restyle(narration)
+        elif self.rerender and self.text.strip():
             self._redraw()
+
+    def _restyle(self, narration):
+        c = self.console
+        try:
+            width, height = c.size
+            rows = rows_for(self.text, width) + 2            # + the blank line and the label
+            shown = style.redact(self.text, self.key)
+            markdown = self.rerender and not narration and shown.strip()
+            if rows >= height - 1 or not (narration or markdown or shown != self.text):
+                return                                       # scrolled off, or nothing to change
+            body = list(c.render(PyMarkdown(shown, hyperlinks=False, code_theme="ansi_dark"))) if markdown else None
+        except Exception:
+            return
+        try:
+            c.file.write(f"\x1b[{rows}A\r\x1b[J")
+            c.file.flush()
+            if narration:
+                style.print_narration(shown)
+                return
+            c.print()
+            c.print(style.label())
+            if body is not None:
+                c.print(Segments(body), end="")
+            else:
+                c.print(shown, markup=False, highlight=False)
+        except Exception:
+            try:
+                c.print(shown, markup=False, highlight=False)
+            except Exception:
+                pass
 
     def _redraw(self):
         c = self.console

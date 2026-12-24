@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import __version__, config, gitinfo, hooks, mcp, providers, render, sessions, ui, update_check
+from . import __version__, config, gitinfo, hooks, mcp, providers, render, sessions, style, ui, update_check
 from .agent import Agent, resolve_max_steps
 from .permissions import PermissionManager
 from .providers import PROVIDERS, is_local_url, pick_provider, prompt_custom, resolve, server_context_window
@@ -198,6 +198,7 @@ def _run(args, cfg, out, holder):
     agent.verify = not args.no_verify and bool(cfg.get("verify", True)) and out is None
     settle_window(agent, quiet=out is not None or bool(args.prompt))      # -p: stdout carries only the reply
     agent.apply_output_config(cfg)
+    style.configure(cfg, interactive=out is None and not args.prompt, secrets=render.collect_secrets(args, cfg, key))
     # A saved "mode": "auto" in the config (from the /auto prompt) means auto mode by default: set quiet so it
     # matches typing /auto. A --mode auto flag does not, as before.
     if saved_auto_quiet(args, cfg, out):

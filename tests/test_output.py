@@ -205,9 +205,11 @@ def test_interrupt_mid_tool_kills_process_tree_and_undo_works(quietagent, server
     quietagent.run_turn("go")
     assert (ws.root / "a.txt").exists()
     pid = int(pidfile.read_text())
-    time.sleep(0.3)
-    with pytest.raises(OSError):
-        os.kill(pid, 0)                                            # the child is gone
+    deadline = time.time() + 10
+    with pytest.raises(OSError):                                   # the child is gone (allow it a moment to be reaped)
+        while time.time() < deadline:
+            os.kill(pid, 0)
+            time.sleep(0.1)
     calls = [c["id"] for m in quietagent.messages if m.get("tool_calls") for c in m["tool_calls"]]
     answered = [m["tool_call_id"] for m in quietagent.messages if m["role"] == "tool"]
     assert sorted(calls) == sorted(answered)                       # no half tool-calls
