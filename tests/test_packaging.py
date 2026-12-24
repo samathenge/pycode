@@ -1,6 +1,7 @@
 """Packaging, workflows, release script and README checks. Offline; no secrets."""
 import fnmatch
 import importlib
+import os
 import re
 import subprocess
 import sys
@@ -15,6 +16,7 @@ except ModuleNotFoundError:          # Python 3.10
     import tomli as tomllib
 
 yaml = pytest.importorskip("yaml")
+from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
@@ -81,6 +83,45 @@ def test_requires_python_matches_classifiers_and_ci_matrix():
     lowest = min(classifier_versions, key=lambda v: int(v.split(".")[1]))
     assert lowest in matrix                                   # the oldest supported Python is tested
     assert not spec.contains(Version("3.9.99"))
+
+
+# ---- file libraries -------------------------------------------------------
+
+FILE_LIBRARIES = {"pypdf", "python-docx", "openpyxl", "python-pptx", "pillow", "reportlab"}
+
+
+def names(requirements):
+    return {Requirement(r).name.lower() for r in requirements}
+
+
+def test_file_libraries_are_normal_dependencies():
+    assert FILE_LIBRARIES <= names(PROJECT["dependencies"])
+    assert not any(Requirement(r).marker for r in PROJECT["dependencies"] if Requirement(r).name.lower() in FILE_LIBRARIES)
+    lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").split()
+    assert sorted(lines) == sorted(PROJECT["dependencies"])
+
+
+def test_old_extra_names_still_exist():
+    for extra in ("pdf", "office", "images", "all"):
+        assert names(PROJECT["optional-dependencies"][extra]) <= names(PROJECT["dependencies"]), extra
+
+
+@pytest.mark.parametrize("argv", [["--help"], ["--version"]])
+def test_file_libraries_are_not_imported_at_startup(tmp_path, argv):
+    code = (
+        "import sys\n"
+        "from pycode.cli import main\n"
+        "try:\n"
+        f"    main({argv!r})\n"
+        "except SystemExit as e:\n"
+        "    assert not e.code, e.code\n"
+        "heavy = {'pypdf', 'docx', 'openpyxl', 'pptx', 'PIL', 'reportlab', 'lxml'}\n"
+        "print('LOADED', sorted(heavy & {m.split('.')[0] for m in sys.modules}))\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, cwd=str(tmp_path), env=env)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip().splitlines()[-1] == "LOADED []", r.stdout
 
 
 # ---- package data ---------------------------------------------------------
@@ -217,7 +258,7 @@ def test_ci_triggers_matrix_and_build_job():
     assert set(wf["jobs"]["test"]["strategy"]["matrix"]["os"]) == {"ubuntu-latest", "windows-latest"}
     assert "3.12" in [str(v) for v in wf["jobs"]["test"]["strategy"]["matrix"]["python"]]
     build = str(wf["jobs"]["build"])
-    for needle in ("python -m build", "twine check", "pycode --version", "pycode --help", "bundled_skills"):
+    for needle in ("python -m build", "twine check", "pycode --version", "pycode --help", "bundled_skills", "read_rich"):
         assert needle in build, needle
     assert "secrets." not in text
 

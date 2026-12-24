@@ -91,7 +91,7 @@ def test_size_cap_without_pillow_refuses(ws, monkeypatch):
     real = builtins.__import__
     monkeypatch.setattr(builtins, "__import__", lambda n, *a, **k: (_ for _ in ()).throw(ImportError(n)) if n.startswith("PIL") else real(n, *a, **k))
     _t, warns, imgs = mentions.expand_ex(ws, "@big.png", vision=True)
-    assert imgs == [] and "Pillow" in warns[0] and "pycode-terminal-agent[images]" in warns[0]
+    assert imgs == [] and "broken or partial" in warns[0] and ("--force-reinstall Pillow" in warns[0] or "pipx reinstall" in warns[0])
 
 
 def test_size_cap_downscales_with_pillow(ws, monkeypatch):

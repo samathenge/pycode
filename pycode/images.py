@@ -13,7 +13,7 @@ import struct
 from collections import namedtuple
 from pathlib import Path
 
-from .errors import ToolError
+from .errors import ToolError, repair_hint
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024       # per image, after any downscaling
 MAX_SOURCE_BYTES = 25 * 1024 * 1024     # never even read a bigger file
@@ -111,7 +111,8 @@ def _downscale(data, mime, name):
         from PIL import Image as PILImage
     except ImportError:
         raise ToolError(f"{name} is {size_label(len(data))}, over the {MAX_IMAGE_BYTES // (1024 * 1024)} MB limit. "
-                        'Install Pillow to shrink it automatically: python -m pip install "pycode-terminal-agent[images]"; or resize it yourself.')
+                        "Shrinking it needs Pillow, which is part of a normal pycode install but could not be imported, so this "
+                        f"install is broken or partial. {repair_hint('Pillow')} Or resize the image yourself.")
     try:
         img = PILImage.open(io.BytesIO(data))
         img.load()

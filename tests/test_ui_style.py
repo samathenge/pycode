@@ -76,6 +76,7 @@ def test_scrolled_off_narration_stays_as_printed(monkeypatch):
 def test_success_and_failure_rows(tmp_path, monkeypatch):
     text = use(monkeypatch, terminal=True)
     monkeypatch.setattr(ui.console, "no_color", True)
+    monkeypatch.setattr("pycode.agent.RETRY_DELAYS", (0, 0, 0))
     a = agent(tmp_path)
     style.print_step(a, "bash", {"command": "pytest -q"}, "exit code 0\nsecret output", 1.25)
     style.print_step(a, "bash", {"command": "pytest -q"}, "exit code 1\none\ntwo\nthree\nfour", 3.0)
@@ -96,6 +97,7 @@ def test_denied_call(tmp_path, monkeypatch):
 def test_row_redacts_and_fits_narrow_width(tmp_path, monkeypatch):
     use(monkeypatch, width=30)
     ui.secrets = {"hunter2hunter2"}
+    monkeypatch.setattr("pycode.agent.RETRY_DELAYS", (0, 0, 0))
     a = agent(tmp_path)
     tool, target = style.describe(a, "bash", {"command": "curl -H 'Authorization: Bearer abcdef123456' hunter2hunter2\n" + "x" * 200})
     assert "hunter2" not in target and "abcdef123456" not in target and "\n" not in target
@@ -216,6 +218,7 @@ def test_parse_tests(command, output, want):
 
 def test_a_change_after_the_tests_retires_their_counts(tmp_path, monkeypatch):
     use(monkeypatch)
+    monkeypatch.setattr("pycode.agent.RETRY_DELAYS", (0, 0, 0))
     a = agent(tmp_path)
     a._ran_for, a._last_output = 1.0, "2 passed in 0.1s"
     a._count_step("bash", {"command": "pytest"}, "exit code 0")
@@ -252,3 +255,24 @@ def test_input_prompt(tmp_path, monkeypatch, rich):
         assert shown.endswith("\u203a " if rich else "> ") and ("\u2500" in shown) is rich
         pipe.send_text("one\\\rtwo\r")
         assert line.ask() == "one\ntwo"
+
+
+def test_quiet_mode_still_formats_the_answer(tmp_path, monkeypatch):
+    built = []
+
+    class Spy(render.ReplyStream):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            built.append(self)
+
+    monkeypatch.setattr(render, "ReplyStream", Spy)
+    monkeypatch.setattr(render, "can_redraw", lambda console=None: True)
+    monkeypatch.setattr(style, "active", lambda: True)
+    monkeypatch.setattr(ui, "quiet", True)
+    monkeypatch.setattr("pycode.agent.RETRY_DELAYS", (0, 0, 0))
+    a = agent(tmp_path)
+    try:
+        a.run_turn("hi")            # no server is listening: the stream object is built before the request fails
+    except Exception:
+        pass
+    assert built and built[0].rerender

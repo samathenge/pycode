@@ -10,7 +10,7 @@ import zipfile
 from collections import namedtuple
 from pathlib import Path
 
-from .errors import ToolError
+from .errors import ToolError, repair_hint
 
 MAX_FILE_BYTES = 25 * 1024 * 1024        # refuse to parse anything bigger
 MAX_UNZIPPED_BYTES = 250 * 1024 * 1024   # zip-based formats: total uncompressed size (zip bombs)
@@ -28,7 +28,6 @@ CELL_CHARS = 100
 Rich = namedtuple("Rich", "text summary")     # text: the body for the model; summary: e.g. "PDF, 12 pages"
 
 KINDS = {".pdf": "pdf", ".ipynb": "ipynb", ".docx": "docx", ".docm": "docx", ".xlsx": "xlsx", ".xlsm": "xlsx", ".pptx": "pptx"}
-EXTRA = {"pdf": "pdf", "docx": "office", "xlsx": "office", "pptx": "office"}
 LIBRARY = {"pdf": ("pypdf", "pypdf"), "docx": ("docx", "python-docx"), "xlsx": ("openpyxl", "openpyxl"), "pptx": ("pptx", "python-pptx")}
 PAGES_KINDS = ("pdf", "ipynb", "pptx")
 
@@ -59,8 +58,8 @@ def _import(kind):
     try:
         return __import__(module)
     except ImportError:
-        ext = {"pdf": ".pdf", "docx": ".docx", "xlsx": ".xlsx", "pptx": ".pptx"}[kind]
-        raise ToolError(f'Reading {ext} files needs {pkg}. Install it with: python -m pip install "pycode-terminal-agent[{EXTRA[kind]}]"')
+        raise ToolError(f"Reading .{kind} files needs {pkg}. It is part of a normal pycode install but could not be imported, "
+                        f"so this install is broken or partial. {repair_hint(pkg)}")
 
 
 # -- page ranges ---------------------------------------------------------------------------
@@ -380,7 +379,7 @@ def read_rich(path, pages=None):
     if pages is not None and str(pages).strip() and kind not in PAGES_KINDS:
         pages = None                                   # silently irrelevant for docx/xlsx
     if kind != "ipynb":
-        _import(kind)                                  # fail fast, with the install hint, before touching the file
+        _import(kind)                                  # fail fast, with the repair hint, before touching the file
     try:
         size = path.stat().st_size
     except OSError as e:

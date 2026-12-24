@@ -27,9 +27,12 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development",
 ]
-dependencies = ["openai>=1.40", "rich>=13.0", "send2trash>=1.8", "httpx>=0.24", "prompt_toolkit>=3.0", "packaging>=21"]
+dependencies = ["openai>=1.40", "rich>=13.0", "send2trash>=1.8", "httpx>=0.24", "prompt_toolkit>=3.0", "packaging>=21",
+    # files: imported only when a file is actually read, shrunk or made
+    "pypdf>=4.0", "python-docx>=1.0", "openpyxl>=3.1", "python-pptx>=1.0", "Pillow>=10", "reportlab>=4.0"]
 
 [project.urls]
 Homepage = "https://github.com/samathenge/pycode"
@@ -38,6 +41,7 @@ Issues = "https://github.com/samathenge/pycode/issues"
 Changelog = "https://github.com/samathenge/pycode/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
+# pdf/office/images/all are in the normal install now; the names stay so that old install commands keep working.
 dev = ["pytest>=7", "pexpect>=4.8", "pyyaml>=6", "packaging>=23", "tomli>=2; python_version < '3.11'"]
 pdf = ["pypdf"]
 office = ["python-docx", "openpyxl", "python-pptx"]

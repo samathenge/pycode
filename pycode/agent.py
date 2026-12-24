@@ -431,7 +431,7 @@ class Agent:
         out = render.ReplyStream(ui.console, rerender=self.markdown and self._visible() and render.can_redraw(ui.console)) if shown else None
         if out is not None and style.active():
             out.styled, out.key = True, self.api_key
-            out.rerender = self.markdown and self._visible() and render.can_redraw(ui.console)
+            out.rerender = self.markdown and render.can_redraw(ui.console)    # /auto quiet hides tools, not formatting
         spin = render.Indicator(ui.console, self.spinner and self._visible())
         spin.start()
         text, calls, usage = "", {}, None

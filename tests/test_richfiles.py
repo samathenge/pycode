@@ -2,11 +2,12 @@ import builtins
 import json
 import shutil
 import time
+from types import SimpleNamespace
 
 import pytest
 
-from pycode import mentions, richfiles, tools
-from pycode.errors import ToolError
+from pycode import errors, mentions, richfiles, tools
+from pycode.errors import ToolError, repair_hint
 
 
 # -- fixtures built inside the tests --------------------------------------------------------
@@ -242,9 +243,9 @@ def test_parse_timeout(ws, monkeypatch):
     assert time.time() - t0 < 2
 
 
-@pytest.mark.parametrize("name,module,pkg,extra", [("a.pdf", "pypdf", "pypdf", "pdf"), ("a.docx", "docx", "python-docx", "office"),
-                                                   ("a.xlsx", "openpyxl", "openpyxl", "office"), ("a.pptx", "pptx", "python-pptx", "office")])
-def test_missing_library_message(ws, monkeypatch, name, module, pkg, extra):
+@pytest.mark.parametrize("name,module,pkg", [("a.pdf", "pypdf", "pypdf"), ("a.docx", "docx", "python-docx"),
+                                             ("a.xlsx", "openpyxl", "openpyxl"), ("a.pptx", "pptx", "python-pptx")])
+def test_missing_library_message(ws, monkeypatch, name, module, pkg):
     (ws.root / name).write_bytes(b"x")
     real = builtins.__import__
 
@@ -256,7 +257,20 @@ def test_missing_library_message(ws, monkeypatch, name, module, pkg, extra):
     with pytest.raises(ToolError) as e:
         tools.t_read_file(ws, name)
     ext = name[name.index("."):]
-    assert str(e.value) == f'Reading {ext} files needs {pkg}. Install it with: python -m pip install "pycode-terminal-agent[{extra}]"'
+    assert str(e.value).startswith(f"Reading {ext} files needs {pkg}. ") and "broken or partial" in str(e.value)
+    assert str(e.value).endswith(repair_hint(pkg))
+
+
+@pytest.mark.parametrize("os_name,exe,expected", [
+    ("nt", "C:\\Users\\O'Neil\\my env\\python.exe", "(PowerShell) with: & 'C:\\Users\\O''Neil\\my env\\python.exe' -m pip install --force-reinstall pypdf"),
+    ("posix", "/home/x/my env/bin/python", "with: '/home/x/my env/bin/python' -m pip install --force-reinstall pypdf"),
+    ("nt", "C:\\Users\\x\\pipx\\venvs\\pycode-terminal-agent\\Scripts\\python.exe", "with: pipx reinstall pycode-terminal-agent"),
+])
+def test_repair_hint_targets_pycodes_own_python(monkeypatch, os_name, exe, expected):
+    monkeypatch.setattr(errors.sys, "executable", exe)
+    monkeypatch.setattr(errors.sys, "prefix", "/some/env")
+    monkeypatch.setattr(errors, "os", SimpleNamespace(name=os_name))
+    assert repair_hint("pypdf").endswith(expected)
 
 
 # -- read-only ------------------------------------------------------------------------------
@@ -296,7 +310,7 @@ def test_mention_notebook_and_missing_lib(ws, monkeypatch):
     real = builtins.__import__
     monkeypatch.setattr(builtins, "__import__", lambda n, *a, **k: (_ for _ in ()).throw(ImportError(n)) if n == "pypdf" else real(n, *a, **k))
     text, warns = mentions.expand(ws, "read @a.pdf")
-    assert text == "read @a.pdf" and 'Reading .pdf files needs pypdf. Install it with: python -m pip install "pycode-terminal-agent[pdf]"' in warns[0]
+    assert text == "read @a.pdf" and "Reading .pdf files needs pypdf." in warns[0] and "broken or partial" in warns[0]
 
 
 def test_mention_truncation_note(ws, monkeypatch):

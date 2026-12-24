@@ -5,8 +5,10 @@ when_to_use: Use when the user wants a new .docx file, or a modified copy of an 
 ---
 # Word documents (.docx)
 
-1. Check the library first: run `python -c "import docx"` with bash. If it fails, tell the user and give this exact command:
-   `python -m pip install "pycode-terminal-agent[office]"`. Do not install anything without asking.
+1. Check the library first: run `python -c "import docx"` with bash. `python-docx` comes with pycode, so a failure means that the
+   install is broken or partial, or that this `python` is not the one pycode is installed in (usual with pipx). Tell the user
+   that, and give this exact command, which repairs the library for the `python` that runs your script:
+   `python -m pip install --force-reinstall python-docx`. Do not install anything without asking.
 2. Write a short Python script with `write_file` (for example `make_doc.py`) that builds the document with `python-docx`:
    `Document()`, `add_heading`, `add_paragraph`, `add_table`, `save("name.docx")`. Keep the content in the script so the user can
    rerun it. Windows PowerShell has no heredocs, so never pipe code into `python`; always write the script to a file first.

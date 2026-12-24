@@ -149,18 +149,20 @@ See "Using a provider that isn't in the list" above for the interactive route.
 
 **Bundled skills.** pycode ships three small skills inside the package: `docx`, `xlsx` and `pptx`. Each is a short set of instructions (a `SKILL.md`) telling the model how to create a Word, Excel or PowerPoint file by writing a short Python script and running it, which you approve like any other command. They need no setup to be listed or loaded (`/skills` shows them), and they rank below your own and your project's skills of the same name (see "Skills").
 
-**Optional extras.** The core install is small. Extras add libraries for reading and producing documents:
+**Files work out of the box.** A normal install includes everything needed to read PDF, Word, Excel and PowerPoint files, shrink large images and create these file types from Python scripts:
 
-| Install | Adds | Enables |
-|---|---|---|
-| `pycode-terminal-agent[pdf]` | `pypdf` | reading `.pdf` files with `read_file` and `@file` (text only, no OCR) |
-| `pycode-terminal-agent[office]` | `python-docx`, `openpyxl`, `python-pptx` | reading `.docx`, `.xlsx`, `.pptx` files, and the libraries the bundled skills use to create them |
-| `pycode-terminal-agent[images]` | `Pillow` | shrinking images over 5 MB so they can be attached |
-| `pycode-terminal-agent[all]` | all of the above | everything above |
+| Library | Used for |
+|---|---|
+| `pypdf` | reading `.pdf` files (text only, no OCR) |
+| `reportlab` | creating `.pdf` files from a script |
+| `python-docx`, `openpyxl`, `python-pptx` | reading and creating `.docx`, `.xlsx`, `.pptx` files |
+| `Pillow` | shrinking images over 5 MB so they can be attached |
 
-For example: `python -m pip install "pycode-terminal-agent[all]"` (with `pipx`: `pipx install "pycode-terminal-agent[all]"`).
+The older extras still work and add nothing new, so `pycode-terminal-agent[pdf]`, `pycode-terminal-agent[office]`, `pycode-terminal-agent[images]` and `pycode-terminal-agent[all]` in old instructions are fine.
 
-**Without an extra** nothing breaks: pycode keeps working and the affected action explains what is missing. A `.pdf` or Office file is refused with a message naming the missing library and the extra to install; an image over 5 MB is refused instead of being shrunk; a bundled skill tells you the install command instead of installing anything. Notebooks (`.ipynb`) need no extra. Note that these built-in messages may still print the extra as `pycode-terminal-agent[pdf]`; the extra names are the same, so install `pycode-terminal-agent[pdf]`.
+**Scripts and `pipx`.** pycode reads files with its own Python, but a script runs with whatever `python` your shell finds. With `pipx` (or a virtual environment that isn't activated) that can be a different Python without these libraries. To create files from scripts there, install the one you need into that Python, for example `python -m pip install python-docx`.
+
+**If pycode says a library is missing,** the install is broken or partial. The message shows the command that repairs it (`pipx reinstall pycode-terminal-agent`, or `python -m pip install --force-reinstall <library>` using pycode's own Python). pycode never runs it for you.
 
 ## Safety model on one screen
 
@@ -320,7 +322,7 @@ provider in `~/.pycode/config.json`:
 Without the flag, pycode prints "this model is not marked as vision-capable; use /vision on" and sends the prompt without the image.
 
 - PNG, JPEG, GIF and WebP; the file's first bytes are checked, not just its name. At most 3 images per prompt (extras are dropped with a note).
-- Each image must be 5 MB or less. A bigger one is shrunk if Pillow is installed (`python -m pip install "pycode-terminal-agent[images]"`), otherwise refused.
+- Each image must be 5 MB or less. A bigger one is shrunk automatically; if it still cannot be made small enough, it is refused.
 - Paths must be inside the project unless you started pycode with `--allow-outside`.
 - Saved sessions keep a placeholder such as `[image: shot.png, 123 KB]`, never the image data. A resumed session does not re-send images.
 - When the model calls `read_file` on an image it only gets a short description (type, size, dimensions); it never receives the bytes.
@@ -329,12 +331,13 @@ Without the flag, pycode prints "this model is not marked as vision-capable; use
 
 `read_file` and `@file` turn these into plain text (read-only; `edit_file` and `write_file` refuse them):
 
-| Type | Needs | Install |
-|---|---|---|
-| `.pdf` (text only, no OCR) | `pypdf` | `python -m pip install "pycode-terminal-agent[pdf]"` |
-| `.docx`, `.xlsx`, `.pptx` | `python-docx`, `openpyxl`, `python-pptx` | `python -m pip install "pycode-terminal-agent[office]"` |
-| `.ipynb` notebooks | nothing | built in |
-| everything above | | `python -m pip install "pycode-terminal-agent[all]"` |
+| Type | Read with |
+|---|---|
+| `.pdf` (text only, no OCR) | `pypdf` |
+| `.docx`, `.xlsx`, `.pptx` | `python-docx`, `openpyxl`, `python-pptx` |
+| `.ipynb` notebooks | built in |
+
+All of these come with a normal install (see "Bundled skills and extras").
 
 PDFs show `--- page N ---` markers and the page count; ask for a range with `read_file`'s `pages` argument (`"1-5"`, at most 20 pages per
 call; `pages` also selects notebook cells and slides). Notebooks list each cell with its index, type and execution count, cut long outputs
@@ -501,7 +504,7 @@ Precedence is project, then user, then bundled; within a scope `.pycode` beats `
 
 **`/skills`** lists every skill with its source (bundled, user, project, `.claude`), state (available, model-only, user-only, disabled by trust, shadowed by another) and the first 80 characters of its description; `/skills <name>` shows the full description, folder and files.
 
-**Bundled skills.** `docx`, `xlsx` and `pptx` are short guides for making Word, Excel and PowerPoint files: check that the library is installed (otherwise `python -m pip install "pycode-terminal-agent[office]"`), write a small Python script with `write_file`, run it with `bash` (you approve it), read the result back with `read_file`, and never overwrite your original. PDF, notebook and Office files are read-only to `edit_file`.
+**Bundled skills.** `docx`, `xlsx` and `pptx` are short guides for making Word, Excel and PowerPoint files: check that the script's `python` can import the library (it comes with pycode; see "Bundled skills and extras" if not), write a small Python script with `write_file`, run it with `bash` (you approve it), read the result back with `read_file`, and never overwrite your original. PDF, notebook and Office files are read-only to `edit_file`.
 
 Example, `.pycode/skills/changelog/SKILL.md`:
 

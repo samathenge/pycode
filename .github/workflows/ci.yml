@@ -25,8 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        # 3.10 is the oldest supported version (3.9 fails two web-timeout tests); 3.14 is the newest stable one tested.
-        python: ["3.10", "3.12", "3.14"]
+        # 3.10 is the oldest supported version (3.9 fails two web-timeout tests); 3.15 is the newest stable one tested.
+        python: ["3.10", "3.12", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,4 +74,22 @@ jobs:
           found = sorted(p.parent.name for p in root.glob("*/SKILL.md"))
           assert found == ["docx", "pptx", "xlsx"], found
           print("bundled skills present:", found)
+          PY
+      - name: The clean install can create and read each file type with nothing extra
+        run: |
+          mkdir -p /tmp/files && cd /tmp/files
+          /tmp/clean/bin/python - <<'PY'
+          import docx, openpyxl, pptx
+          from PIL import Image
+          from reportlab.pdfgen.canvas import Canvas
+          from pycode.richfiles import read_rich
+
+          c = Canvas("a.pdf"); c.drawString(72, 700, "hello pdf"); c.save()
+          d = docx.Document(); d.add_paragraph("hello docx"); d.save("a.docx")
+          w = openpyxl.Workbook(); w.active.append(["hello xlsx"]); w.save("a.xlsx")
+          p = pptx.Presentation(); s = p.slides.add_slide(p.slide_layouts[0]); s.shapes.title.text = "hello pptx"; p.save("a.pptx")
+          Image.new("RGB", (8, 8)).save("a.png")
+          for kind in ("pdf", "docx", "xlsx", "pptx"):
+              assert f"hello {kind}" in read_rich("a." + kind).text, kind
+          print("created and read: pdf, docx, xlsx, pptx, png")
           PY
