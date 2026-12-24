@@ -996,6 +996,9 @@ def repl(agent, intro=None):
                 c.print(news, style="dim", markup=False, highlight=False)
         try:
             prompt = "[bold green]> [/]" if agent.mode != "plan" else "[bold cyan]plan> [/]"
+            if style.active():
+                sym = style.symbols()["prompt"]
+                prompt = f"[bold {ui.accent}]{sym}[/] " if agent.mode != "plan" else f"[bold cyan]plan{sym}[/] "
             line = None
             if reader is not None:
                 try:

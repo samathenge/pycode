@@ -860,8 +860,8 @@ class McpManager:
         return format_result(t.server, t.tool, res)
 
     def preview(self, name, args):
-        from rich.panel import Panel
         from rich.text import Text
+        from . import style
         server, tool = self.label(name)
         try:
             shown = json.dumps(args, ensure_ascii=False, separators=(",", ":"))
@@ -871,7 +871,7 @@ class McpManager:
             shown = shown[:597] + "..."
         body = Text(f"Server: {server}\nTool: {tool}\nArguments: {clean_line(shown)}\n")
         body.append(f"an 'always' rule would be {name} (this one tool only)", style="dim")
-        ui.console.print(Panel(body, title="MCP tool call", border_style="yellow"))
+        ui.console.print(style.boxed(body, title="MCP tool call", border_style="yellow"))
 
     # -- news and listings -------------------------------------------------------------------------------------------
     def take_news(self):

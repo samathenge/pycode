@@ -17,6 +17,7 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ### Added
 - Calmer terminal UI, part A: answer label, shortened narration, one row per tool call, `/last`, `ui_style`, `ui_accent`.
+- Calmer terminal UI, part B: green rules around the reply, turn summary, left-edged permission prompts, a rule and `›` at the input line, dim toolbar.
 
 ## [0.4.0b20]
 

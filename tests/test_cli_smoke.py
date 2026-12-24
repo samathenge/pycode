@@ -15,13 +15,16 @@ def last_chat(server):
     return next(r for r in reversed(server.requests) if r.get("stream"))
 
 
-def spawn(tmp_path, server, *extra):
+def spawn(tmp_path, server, *extra, rich=False):
     home = tmp_path / "h"
     work = tmp_path / "w"
     work.mkdir(exist_ok=True)
     home.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
     env.update(HOME=str(home), USERPROFILE=str(home), COLUMNS="200", PYTHONPATH=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    env.pop("CI", None)
+    if not rich:
+        env["CI"] = "1"           # these tests are about behaviour: keep the plain look (ui_style tests cover rich)
     args = ["-m", "pycode", "--provider", "custom", "--base-url", server.url, "--model", "fake", "--api-key", "k", *extra]
     return pexpect.spawn(sys.executable, args, env=env, encoding="utf-8", timeout=20, cwd=str(work)), work, home
 
@@ -411,3 +414,13 @@ def test_search_key_is_hidden_and_never_echoed(tmp_path, server):
 def test_help_lists_the_web_flag_and_search_command(tmp_path, server):
     c, work, home = spawn(tmp_path, server, "--help")
     c.expect("--allow-local-web"); c.expect(pexpect.EOF)
+
+
+def test_rich_look_in_a_real_terminal(tmp_path, server):
+    server.script = [{"text": "Running it.", "tool_calls": [{"name": "bash", "args": {"command": "echo hi"}}]}, {"text": "all finished"}]
+    c, _work, _home = spawn(tmp_path, server, "--mode", "auto", rich=True)
+    c.expect("\u203a")
+    c.sendline("make hello")
+    c.expect("\u2713"); c.expect("all finished"); c.expect("1 step"); c.expect("\u203a")
+    c.sendline("/last"); c.expect("exit code 0"); c.expect("\u203a")
+    c.sendline("/exit"); c.expect(pexpect.EOF)

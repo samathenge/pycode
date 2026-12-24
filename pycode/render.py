@@ -126,8 +126,9 @@ class ReplyStream:
             return
         self.console.print()
         if self.styled:
-            if self.text and can_redraw(self.console):
-                self._restyle(narration)
+            was_narration = self.text and can_redraw(self.console) and self._restyle(narration)
+            if not narration and not was_narration:
+                self.console.print(style.closing_rule(), soft_wrap=True)
         elif self.rerender and self.text.strip():
             self._redraw()
 
@@ -140,7 +141,11 @@ class ReplyStream:
             markdown = self.rerender and not narration and shown.strip()
             if rows >= height - 1 or not (narration or markdown or shown != self.text):
                 return                                       # scrolled off, or nothing to change
-            body = list(c.render(PyMarkdown(shown, hyperlinks=False, code_theme="ansi_dark"))) if markdown else None
+            body = None
+            if markdown:
+                with c.use_theme(style.markdown_theme()):
+                    body = list(c.render(PyMarkdown(shown, hyperlinks=False, code_theme="ansi_dark",
+                                                    inline_code_theme="ansi_dark")))
         except Exception:
             return
         try:

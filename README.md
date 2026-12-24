@@ -220,6 +220,10 @@ row with its status and time. `/last` shows the full output of the latest call.
 In `~/.pycode/config.json`: `"ui_style": "plain"` restores the old look; `"ui_accent": "#336699"` changes the label
 colour (useful on light backgrounds). `-p`, JSON and piped output are unaffected.
 
+Each finished reply sits between two short green lines, followed by a summary such as
+`─ 3 steps · 1 file changed · tests 38/38 · 12s ─`. Permission prompts have a yellow left edge, and the input line is a
+`›` under a thin rule. `"ui_style": "plain"` turns all of it off.
+
 ## Tools the model gets
 
 `read_file`, `write_file`, `edit_file` (exact string replace), `list_dir`, `glob`, `grep`, `bash` (with `background` mode), `bash_output`, `bash_kill`, `delete_file`, `todo_write` (the model's to-do list), `task` (run a subagent), `skill` (load a skill; see "Skills"), `web_fetch` and `web_search` (ask first; see "Web tools"), and `exit_plan_mode` (plan mode only).

@@ -376,23 +376,22 @@ def precheck(ws, name, args):
 
 def preview(ws, name, args):
     """Show the user what a risky tool call is about to do."""
-    from rich.panel import Panel
-    from rich.syntax import Syntax
+    from . import style
     c = ui.console
     if name == "bash":
-        c.print(Panel(Syntax(args.get("command", ""), "bash", word_wrap=True),
-                      title="bash" + (" (background)" if args.get("background") else ""), border_style="yellow"))
+        c.print(style.boxed(style.syntax(args.get("command", ""), "bash"),
+                      title="bash" + (" (background)" if args.get("background") else ""), border_style="yellow", tool=name))
         return
     if name == "web_fetch":
         url = str(args.get("url", ""))
         host = web.url_host(url)
-        c.print(Panel(f"Fetch {escape(url)}\n[dim]host: {escape(host or '?')}   (an 'always' rule would be web_fetch(domain:{escape(host or '...')}))[/]",
-                      title="web_fetch", border_style="yellow"))
+        c.print(style.boxed(f"Fetch {escape(url)}\n[dim]host: {escape(host or '?')}   (an 'always' rule would be web_fetch(domain:{escape(host or '...')}))[/]",
+                      title="web_fetch", border_style="yellow", tool=name))
         return
     if name == "web_search":
         backend = websearch.settings().get("backend") or "not configured"
-        c.print(Panel(f"Search the web for: {escape(str(args.get('query', '')))}\n[dim]backend: {escape(str(backend))}; the query is sent to it[/]",
-                      title="web_search", border_style="yellow"))
+        c.print(style.boxed(f"Search the web for: {escape(str(args.get('query', '')))}\n[dim]backend: {escape(str(backend))}; the query is sent to it[/]",
+                      title="web_search", border_style="yellow", tool=name))
         return
     if name == "delete_file":
         try:
@@ -400,7 +399,7 @@ def preview(ws, name, args):
             what = f"folder ({sum(len(f) for _, _, f in os.walk(p))} files inside)" if p.is_dir() else "file"
         except (ToolError, KeyError):
             return
-        c.print(Panel(f"Move {what} to the {BIN_NAME}:\n{escape(str(args['path']))}", title="delete_file", border_style="red"))
+        c.print(style.boxed(f"Move {what} to the {BIN_NAME}:\n{escape(str(args['path']))}", title="delete_file", border_style="red", tool=name))
         return
     try:
         if name == "write_file":
@@ -411,4 +410,4 @@ def preview(ws, name, args):
         return
     diff = "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
                                         f"a/{args['path']}", f"b/{args['path']}", n=2))
-    c.print(Panel(Syntax(diff or "(no changes)", "diff", word_wrap=True), title=name, border_style="yellow"))
+    c.print(style.boxed(style.syntax(diff or "(no changes)", "diff"), title=name, border_style="yellow", tool=name))

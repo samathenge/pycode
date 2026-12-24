@@ -4,6 +4,7 @@ Only the main `> ` prompt uses this. Approval and trust questions keep using pla
 not a terminal (pipes, `-p`, CI) or prompt_toolkit cannot start, `create()` returns None and the REPL uses its plain prompt.
 Nothing here may raise into the REPL: completion and the status line swallow their own errors.
 """
+import inspect
 import os
 import re
 import shutil
@@ -13,6 +14,7 @@ from itertools import islice
 from pathlib import Path
 
 from . import clipboard, commands, config, gitinfo, skills, ui, update_check
+from . import style as style_mod
 from .clipboard import read_clipboard_text
 
 HISTORY_LIMIT = 1000
@@ -490,21 +492,46 @@ class InputLine:
         no_color = bool(os.environ.get("NO_COLOR"))
         style = Style.from_dict({"bottom-toolbar": "noreverse", "bottom-toolbar.text": "noreverse",
                                  **({"completion-menu.completion.current": "reverse", "completion-menu.completion": "noreverse"} if no_color else {})})
+        if style_mod.active() and not no_color:       # dim toolbar; warning colours in its fragments still apply
+            style = Style.from_dict({"bottom-toolbar": "noreverse", "bottom-toolbar.text": "noreverse fg:ansibrightblack"})
         from prompt_toolkit.completion import merge_completers
+        extra = {}
+        if style_mod.active() and "placeholder" in inspect.signature(PromptSession).parameters:
+            extra["placeholder"] = self._placeholder
         completer = merge_completers([make_slash_completer(lambda: self.agent.ws.root, sorted(builtins)),
                                       make_mention_completer(lambda: self.agent.ws)])
         self.session = PromptSession(
             message=self._message, multiline=True, history=history, completer=completer, complete_while_typing=True,
             complete_in_thread=True, key_bindings=self._bindings(), bottom_toolbar=self._toolbar if self.status else None,
             prompt_continuation=self._continuation, style=style, include_default_pygments_style=False,
-            mouse_support=False, enable_history_search=False, reserve_space_for_menu=3, input=input, output=output)
+            mouse_support=False, enable_history_search=False, reserve_space_for_menu=3, input=input, output=output, **extra)
         if clipboard.is_windows() and cfg.get("resize_redraw", True) is not False and terminal_ok():
             self._install_resize_handler()
 
     # -- pieces ----------------------------------------------------------------------------------------------------
+    def _width(self):
+        try:
+            return self.session.app.output.get_size().columns
+        except Exception:
+            return shutil.get_terminal_size((80, 24)).columns
+
     def _message(self):
         plan = self.agent.mode == "plan"
+        if style_mod.active():
+            # a thin rule above the input rather than a frame: a frame's fixed-width box breaks on resize
+            sym = style_mod.symbols()
+            colour = "" if os.environ.get("NO_COLOR") else f"fg:{ui.accent}"
+            rule = (colour, sym["rule"] * style_mod.rule_width(self._width()) + "\n")
+            if plan:
+                return [rule, ("" if os.environ.get("NO_COLOR") else "fg:ansicyan bold", f"plan{sym['prompt']} ")]
+            return [rule, (f"{colour} bold", f"{sym['prompt']} ")]
         return [("fg:ansicyan bold" if plan else "fg:ansigreen bold", "plan> " if plan else "> ")]
+
+    def _placeholder(self):
+        if not style_mod.active():
+            return ""
+        text = style_mod.clip_cells("Ask me anything... (/ for commands)", max(0, self._width() - 8))
+        return [("" if os.environ.get("NO_COLOR") else "fg:ansibrightblack", text)]
 
     @staticmethod
     def _continuation(width, line_number, wrap_count):

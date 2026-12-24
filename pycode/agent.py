@@ -519,7 +519,9 @@ class Agent:
                 return True, ""
         if self.no_prompt or getattr(getattr(self, "parent", None), "no_prompt", False):
             return False, "No terminal to ask the user for approval; the action was not run."
-        if self.actor:
+        if style.active():
+            ui.console.print(f"[bold yellow]{escape(self.actor or 'pycode')} wants to run {escape(name)}[/]")
+        elif self.actor:
             ui.console.print(f"[bold yellow]{escape(self.actor)} wants to run {escape(name)}[/]")
         if self.mcp is not None and self.mcp.owns(name):
             self.mcp.preview(name, args)
@@ -562,7 +564,12 @@ class Agent:
     def _plan_approval(self, plan):
         from rich.markdown import Markdown
         from rich.panel import Panel
-        ui.console.print(Panel(Markdown(plan), title="Proposed plan", border_style="cyan"))
+        if style.active():
+            with ui.console.use_theme(style.markdown_theme()):
+                ui.console.print(Panel(render.PyMarkdown(ui.sanitize(plan), hyperlinks=False, code_theme="ansi_dark"),
+                                       title="Proposed plan", border_style=ui.accent))
+        else:
+            ui.console.print(Panel(Markdown(plan), title="Proposed plan", border_style="cyan"))
         ui.console.print("  1. Yes, and ask before each edit\n  2. Yes, and auto-accept file edits\n  3. No, keep planning (type feedback)")
         try:
             ans = ui.console.input("[bold cyan]Choice (1/2/3 or feedback): [/]").strip()
@@ -616,14 +623,37 @@ class Agent:
         return (self._run_task(args) if name == "task" else self._run_skill(args) if name == "skill"
                 else T.TOOLS[name][0](self.ws, **args))
 
-    _ran_for = _full_result = None
+    _ran_for = _full_result = _tests = None
+    _step_count = 0
+    _deleted = frozenset()
+
+    def _count_step(self, name, args, result):
+        """Real numbers for the end-of-turn summary. A change after a test run makes that run's counts out of date."""
+        if name == "exit_plan_mode":
+            return
+        self._step_count += 1
+        ok = style.outcome(result) == "ok"
+        if name == "task" or (ok and name in ("write_file", "edit_file", "delete_file")):
+            self._tests = None
+        if ok and name == "delete_file":
+            self._deleted = self._deleted | {str(args.get("path"))}
+        if name == "bash" and self._ran_for is not None:
+            counts = style.parse_tests(str(args.get("command", "")), self._last_output)
+            if "pytest" in str(args.get("command", "")) or "unittest" in str(args.get("command", "")):
+                self._tests = counts          # an unreadable newer run also retires older counts
+
+    def _print_summary(self, started):
+        changed = set(self._changed_this_turn()) | set(self._deleted) if self._step_count else set()
+        style.print_summary(self._step_count, len(changed), self._tests, time.monotonic() - started)
 
     def exec_tool(self, call):
         self._ran_for = None                 # seconds the tool itself took; None if it never ran
         result = self._exec_tool(call)
         name = str(call.get("name", ""))
-        style.remember(name, self._full_result or result, self.api_key)
+        self._last_output = self._full_result or result
+        style.remember(name, self._last_output, self.api_key)
         self._full_result = None
+        self._count_step(name, _args_of(call), result)
         if style.active() and name != "exit_plan_mode":
             style.print_step(self, name, _args_of(call), result, self._ran_for, self.api_key)
         if self.events:
@@ -832,6 +862,7 @@ class Agent:
         self._turn_summarized = False
         self._new_session_turn = self.session_id is None     # a brand-new conversation: the model may name it
         self.steps = []
+        self._step_count, self._tests, self._deleted = 0, None, frozenset()
         self.turn_error, self._interrupted = None, False
         self._u0 = (self.total_in, self.total_out)
         self.turn_est_in = self.turn_est_out = 0
@@ -847,10 +878,15 @@ class Agent:
                 title, summary = self._name_session() or (None, None)
                 if title or summary:
                     self.save_session(title=title, summary=summary)
-            if ui.quiet and self.steps:
+            if style.active():
+                if sys.exc_info()[0] is not None:          # the turn is being abandoned: still say what ran
+                    self._print_summary(started)
+            elif ui.quiet and self.steps:
                 ui.console.print(f"[dim]{escape(steps_summary(self.steps))} /log shows exactly what ran.[/]")
         if self._turn_done and not self.turn_error:
             self.verify_turn()
+        if style.active():
+            self._print_summary(started)
         self._print_usage_line()
         if self._turn_done and self.hooks and self.hooks.has("Stop"):
             self.hooks.stop()

@@ -606,7 +606,7 @@ def test_real_terminal_session(tmp_path, server):
     home.mkdir()
     work.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY") and k != inputline.PLAIN_ENV}
-    env.update(HOME=str(home), USERPROFILE=str(home), COLUMNS="100", LINES="30", TERM="xterm-256color",
+    env.update(HOME=str(home), USERPROFILE=str(home), COLUMNS="100", LINES="30", TERM="xterm-256color", CI="1",
                PYTHONPATH=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     env.pop("NO_COLOR", None)
     args = ["-m", "pycode", "--provider", "custom", "--base-url", server.url, "--model", "fake", "--api-key", "k", "--mode", "auto"]

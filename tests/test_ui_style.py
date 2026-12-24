@@ -105,7 +105,7 @@ def test_row_redacts_and_fits_narrow_width(tmp_path, monkeypatch):
 
 def test_ascii_symbols(monkeypatch):
     use(monkeypatch, encoding="cp437")
-    assert style.symbols() == {"ok": "+", "fail": "x", "run": "*", "label": "*"}
+    assert style.symbols() == {"ok": "+", "fail": "x", "run": "*", "label": "*", "rule": "-", "edge": "|", "dot": "|", "prompt": ">"}
 
 
 @pytest.mark.parametrize("kw", [{"interactive": False}, {"interactive": True, "cfg": {"ui_style": "plain"}}])
@@ -163,3 +163,92 @@ def test_blank_reply_before_a_tool_call_prints_no_label(monkeypatch):
     s.feed("\n\n")
     s.finish(narration=True)
     assert "pycode" not in text()
+
+
+# -- Part B ----------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("body", ["Short answer.", "line\n" * 60])
+def test_reply_rules_frame_the_answer(monkeypatch, body):
+    text = use(monkeypatch)
+    s = render.ReplyStream(ui.console, styled=True)
+    s.feed(body)
+    assert "pycode \u2500" in text().replace("\x1b", "") or "\u2500" in text()      # top rule is out while streaming
+    s.finish()
+    last = text().rstrip().split("\n")[-1]
+    assert "\u2500" * 47 in last
+    if len(body) > 100:
+        assert "\x1b[J" not in text()                                               # too tall: never redrawn
+
+
+def test_narration_has_no_rules(monkeypatch):
+    text = use(monkeypatch)
+    s = render.ReplyStream(ui.console, styled=True)
+    s.feed("Looking.")
+    s.finish(narration=True)
+    assert "\x1b[3A" in text() and "\u2500" not in text().split("\x1b[J")[-1]
+
+
+def test_rules_narrow_ascii_and_plain(monkeypatch):
+    text = use(monkeypatch, width=20, encoding="cp437")
+    assert style.label().cell_len == 19 and style.closing_rule().plain == "-" * 19
+    s = render.ReplyStream(ui.console, styled=False)
+    s.feed("hi")
+    s.finish()
+    assert text().strip() == "hi"
+
+
+def test_summary_omits_unknown_parts(monkeypatch):
+    use(monkeypatch)
+    assert style.summary_line(0, 0, None, 9) is None
+    assert style.summary_line(1, 0, None, 0.4) == "  \u2500 1 step \u2500"
+    assert style.summary_line(3, 1, (38, 38), 12.7) == "  \u2500 3 steps \u00b7 1 file changed \u00b7 tests 38/38 \u00b7 12s \u2500"
+
+
+@pytest.mark.parametrize("command,output,want", [
+    ("python -m pytest -q", "exit code 1\n1 failed, 37 passed, 2 skipped in 4.20s", (37, 38)),
+    ("pytest", "===== 5 passed in 0.10s =====", (5, 5)),
+    ("python -m unittest", "Ran 4 tests in 0.001s\n\nFAILED (failures=1, skipped=1)", (2, 3)),
+    ("cat log.txt", "5 passed in 0.10s", None),
+    ("pytest", "no tests ran in 0.01s", None),
+])
+def test_parse_tests(command, output, want):
+    assert style.parse_tests(command, output) == want
+
+
+def test_a_change_after_the_tests_retires_their_counts(tmp_path, monkeypatch):
+    use(monkeypatch)
+    a = agent(tmp_path)
+    a._ran_for, a._last_output = 1.0, "2 passed in 0.1s"
+    a._count_step("bash", {"command": "pytest"}, "exit code 0")
+    assert a._tests == (2, 2)
+    a._count_step("edit_file", {"path": "a.py"}, "Edited")
+    assert a._tests is None and a._step_count == 2
+
+
+@pytest.mark.parametrize("answer,ok", [("y", True), ("", True), ("n", False), ("use python", False), ("a", True)])
+@pytest.mark.parametrize("rich", [True, False])
+def test_approval_answers_unchanged(tmp_path, monkeypatch, rich, answer, ok):
+    text = use(monkeypatch)
+    ui.rich_ui = rich
+    monkeypatch.setattr(ui.console, "input", lambda *a, **k: answer)
+    allowed, reason = agent(tmp_path, mode="ask").approve("bash", {"command": "echo hi"})
+    assert allowed is ok
+    assert ("pycode wants to run" in text()) is rich
+    assert ("\u2503" in text()) is rich and ("\u256d" in text()) is not rich
+    if answer == "use python":
+        assert reason.endswith("said: use python")
+
+
+@pytest.mark.parametrize("rich", [True, False])
+def test_input_prompt(tmp_path, monkeypatch, rich):
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+    from pycode import inputline
+    use(monkeypatch)
+    ui.rich_ui = rich
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    with create_pipe_input() as pipe:
+        line = inputline.InputLine(agent(tmp_path), {"help"}, {}, input=pipe, output=DummyOutput())
+        shown = "".join(t for _s, t in line._message())
+        assert shown.endswith("\u203a " if rich else "> ") and ("\u2500" in shown) is rich
+        pipe.send_text("one\\\rtwo\r")
+        assert line.ask() == "one\ntwo"
