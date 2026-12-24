@@ -72,7 +72,7 @@ jobs:
           import pathlib, pycode
           root = pathlib.Path(pycode.__file__).parent / "bundled_skills"
           found = sorted(p.parent.name for p in root.glob("*/SKILL.md"))
-          assert found == ["docx", "pptx", "xlsx"], found
+          assert found == ["archives", "docx", "images", "pdf", "pptx", "xlsx"], found
           print("bundled skills present:", found)
           PY
       - name: The clean install can create and read each file type with nothing extra

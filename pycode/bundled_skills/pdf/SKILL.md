@@ -1,7 +1,7 @@
 ---
 name: pdf
 description: Create, merge, split, rotate or extract PDF pages.
-when_to_use: Use for making or rearranging .pdf files.
+when_to_use: Use for .pdf files.
 ---
 # PDF files
 

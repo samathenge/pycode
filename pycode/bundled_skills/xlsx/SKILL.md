@@ -1,7 +1,7 @@
 ---
 name: xlsx
 description: Create or update an Excel workbook (.xlsx) with a small Python script using openpyxl.
-when_to_use: Use when the user wants a new .xlsx file, a table exported to Excel, or a changed copy of an existing workbook.
+when_to_use: Use for new or changed .xlsx files, or Excel export.
 ---
 # Excel workbooks (.xlsx)
 

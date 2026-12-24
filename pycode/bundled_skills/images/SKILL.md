@@ -1,7 +1,7 @@
 ---
 name: images
 description: Resize, crop, rotate, convert or compress images.
-when_to_use: Use for changing picture files.
+when_to_use: Use for picture files.
 ---
 # Images
 

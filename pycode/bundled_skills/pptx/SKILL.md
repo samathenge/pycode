@@ -1,7 +1,7 @@
 ---
 name: pptx
 description: Create or update a PowerPoint presentation (.pptx) with a small Python script using python-pptx.
-when_to_use: Use when the user wants a new slide deck as a .pptx file, or a changed copy of an existing one.
+when_to_use: Use for new or changed .pptx slide decks.
 ---
 # PowerPoint presentations (.pptx)
 

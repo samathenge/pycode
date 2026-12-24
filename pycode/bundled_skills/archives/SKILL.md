@@ -1,7 +1,7 @@
 ---
 name: archives
 description: List, create and safely extract zip/tar archives.
-when_to_use: Use for any .zip or .tar* file.
+when_to_use: Use for .zip and .tar files.
 ---
 # Archives
 

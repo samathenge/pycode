@@ -1,7 +1,7 @@
 ---
 name: docx
 description: Create or fill in a Word document (.docx) with a small Python script using python-docx.
-when_to_use: Use when the user wants a new .docx file, or a modified copy of an existing one.
+when_to_use: Use for new or changed .docx files.
 ---
 # Word documents (.docx)
 
