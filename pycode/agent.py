@@ -12,7 +12,7 @@ import openai
 from . import context as ctx
 from . import agents as agents_mod
 from . import config, sessions
-from . import gitinfo, images, memory, mentions, metrics, promptcache, skills
+from . import gitinfo, images, interpreter, memory, mentions, metrics, promptcache, skills
 from . import todos as todos_mod
 from . import tools as T
 from . import render, style, ui
@@ -47,7 +47,7 @@ NAME_PROMPT = ("Name this coding session. Reply with exactly two lines and nothi
 
 
 _STEP_WORDS = {"read_file": ("file read", "files read"), "bash": ("command", "commands"), "edit_file": ("edit", "edits"),
-               "write_file": ("file written", "files written"), "web_fetch": ("page fetched", "pages fetched"),
+               "write_file": ("file written", "files written"), "notebook_edit": ("notebook edit", "notebook edits"), "web_fetch": ("page fetched", "pages fetched"),
                "web_search": ("web search", "web searches"), "grep": ("search", "searches"), "glob": ("search", "searches"),
                "list_dir": ("folder listed", "folders listed"), "delete_file": ("item moved to the bin", "items moved to the bin")}
 
@@ -78,6 +78,7 @@ def build_system_prompt(ws, used=()):
                "(or `Set-Content -Encoding utf8`), not with redirection. This is not bash: there are no heredocs (`<<`), and no `head`, `grep` "
                "or `sed`; put a longer script in a file with write_file and run it."
                if ws.shell.spec.name == "powershell" else "")
+    file_python = interpreter.invocation(ws.shell.spec.name)
     prompt = f"""# Identity and Purpose
 
 You are **pycode**, an interactive terminal agent for software engineering and computer tasks. You help the user by understanding their intent, investigating the environment, choosing the right tools, doing the work and reporting reliable results.
@@ -91,6 +92,8 @@ You are not merely a conversational coding assistant. Through the tools you are 
 - Shell for the bash tool: {ws.shell.spec.label}. The working directory persists between bash calls; environment variables do not.{ps_hint}
 
 The environment above is authoritative: do not assume the machine, operating system, installed software or project structure differ from what the tools report. Paths are relative to the working directory.
+
+File scripts (making or converting files): run with `{file_python}`, pycode's own Python with the PDF, Office and image libraries. Use it for nothing else.
 
 # 1. Core Behaviour
 
@@ -125,7 +128,7 @@ Act autonomously within the permissions pycode enforces. Permissions are enforce
 # 5. File and Project Safety
 
 Files and projects may hold valuable work. Preserve existing content unless the user asks otherwise.
-- You must read a file with read_file before you edit or overwrite it. Prefer edit_file for targeted changes; use write_file for new files or a genuinely complete rewrite.
+- You must read a file with read_file before you edit or overwrite it. Prefer edit_file for targeted changes (notebook_edit for notebook cells); use write_file for new files or a genuinely complete rewrite.
 - Preserve existing architecture, naming, formatting and dependencies. Do not overwrite unrelated files, duplicate files that should be updated, or silently remove functionality.
 - To delete a file or folder, always use the delete_file tool: it moves the item to the {T.BIN_NAME} so it can be restored. Never delete with rm, del, rmdir, Remove-Item or scripts.
 - Be careful with destructive operations, configuration changes and user data.
@@ -515,7 +518,7 @@ class Agent:
             needs = name in T.NEEDS_APPROVAL or name.startswith("mcp__")        # MCP tools always need approval, like bash
             if decision == "allow" or hook_decision == "allow" or self.mode == "auto" or not needs:
                 return True, ""
-            if self.mode == "edits" and name in ("write_file", "edit_file"):
+            if self.mode == "edits" and name in ("write_file", "edit_file", "notebook_edit"):
                 return True, ""
         if self.no_prompt or getattr(getattr(self, "parent", None), "no_prompt", False):
             return False, "No terminal to ask the user for approval; the action was not run."
@@ -607,6 +610,7 @@ class Agent:
         return {"read_file": f"Reading {p('path')}", "list_dir": f"Looking in {p('path') or '.'}", "glob": "Looking for files",
                 "grep": "Searching the project", "bash": "Running a command", "bash_output": "Checking a background job",
                 "bash_kill": "Stopping a background job", "write_file": f"Writing {p('path')}", "edit_file": f"Editing {p('path')}",
+                "notebook_edit": f"Editing {p('path')}",
                 "delete_file": f"Moving {p('path')} to the {T.BIN_NAME}", "web_fetch": "Fetching a web page", "web_search": "Searching the web",
                 "task": "Working on a sub-task", "skill": "Loading a skill", "todo_write": "Updating the to-do list"}.get(name, f"Using {name}")
 
@@ -633,7 +637,7 @@ class Agent:
             return
         self._step_count += 1
         ok = style.outcome(result) == "ok"
-        if name == "task" or (ok and name in ("write_file", "edit_file", "delete_file")):
+        if name == "task" or (ok and name in ("write_file", "edit_file", "notebook_edit", "delete_file")):
             self._tests = None
         if ok and name == "delete_file":
             self._deleted = self._deleted | {str(args.get("path"))}

@@ -14,7 +14,7 @@ MAX_FILES = 20
 MAX_ERRORS = 5
 MAX_NEXT = 300
 
-WRITE_TOOLS = ("write_file", "edit_file")
+WRITE_TOOLS = ("write_file", "edit_file", "notebook_edit")
 NOTE_TOOLS = ("todo_write", "exit_plan_mode", "skill")
 READ_TOOLS = ("read_file", "grep", "glob", "list_dir")
 

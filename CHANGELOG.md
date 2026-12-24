@@ -6,10 +6,15 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 ## [Unreleased]
 
 ### Changed
+- File scripts run with pycode's own Python, so they work under pipx, uv tool and unactivated venvs. Deny and ask rules for `python`/`pip` cover that path too.
+- "Always allow" no longer offers `bash(&*)` for PowerShell `&` commands.
+- "Always allow" for `pip`, `pipx` and `uv` (also via `python -m`) no longer offers rules that cover installs, and broad saved rules such as `bash(python -m pip*)` are now flagged by `/allow`.
 - **File support is in the normal install.** `pypdf`, `python-docx`, `openpyxl`, `python-pptx`, `Pillow` and `reportlab` are now ordinary dependencies. The `pdf`, `office`, `images` and `all` extras remain as names. A missing library is now reported as a broken or partial install, with a repair command.
 - Python 3.15 is listed as supported and tested in CI.
 
 ### Added
+- Bundled skills `pdf`, `images` and `archives` (the last with a checked extraction script).
+- `notebook_edit`: replace, insert and delete Jupyter notebook cells, with approval, preview and `/undo`. Cells are never run.
 - **Model-made session title and summary in the `/chats` and `/resume` picker.** After the first completed turn of a new saved session, one short non-streaming model call (8 s timeout, no retries) asks for two lines, `Title: ...` and `Summary: ...`. Both are parsed strictly, stripped of ANSI/control characters and clamped (title ~40, summary ~120 chars); only the first user message and the first assistant reply are sent (about 2,000 chars). Stored as `title` and `summary` in the session file; `SessionInfo.detail()` returns the summary and `pick()` prints it dimmed under the entry. Any failure keeps the heuristic title and stores no summary. Off with `"chats_summary": false`, `--no-session` or `"save_sessions": false`.
 
 ### Fixed

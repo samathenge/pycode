@@ -57,7 +57,7 @@ HELP = """[bold]Commands[/]
   /compact \\[focus]       summarize older conversation to free context
   /log \\[n]              list what the model ran (newest last); /log <number> shows one action in full
   /last                  show the full output of the latest tool call (kept in memory only)
-  /undo                  roll back the file changes of your last prompt (write_file/edit_file only)
+  /undo                  roll back the file changes of your last prompt (write_file/edit_file/notebook_edit only)
   /checkpoints           list the prompts that changed files (kept across restarts, newest last)
   /todos                 show the model's current to-do list
   /jobs                  list background jobs; /kill <id> stops one
@@ -224,7 +224,7 @@ def run_skill_command(agent, skill, argtext):
     ok, _reason = skills.authorize(agent, skill)
     if not ok:
         return
-    text = skills.loaded_text(skill, argtext)
+    text = skills.loaded_text(skill, argtext, agent.ws.shell.spec.name)
     if not skill.body.strip():
         c.print(f"[red]/{escape(skill.name)} has no instructions to send ({escape(skill.label)}).[/]")
         return

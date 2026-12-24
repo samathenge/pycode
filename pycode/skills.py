@@ -24,7 +24,8 @@ import stat
 from collections import namedtuple
 from pathlib import Path
 
-from . import commands, config, frontmatter, settings, textio, ui
+from . import commands, config, frontmatter, interpreter, settings, textio, ui
+from .errors import repair_hint
 from .ui import escape
 
 MAX_SKILLS = 200
@@ -402,7 +403,7 @@ def authorize(agent, skill):
 
 
 # -- rendering a skill ---------------------------------------------------------------------------------------------
-def render(skill, argtext, folder=None):
+def render(skill, argtext, folder=None, shell=None):
     """Body with ${PYCODE_SKILL_DIR} / ${CLAUDE_SKILL_DIR}, named $arg, $ARGUMENTS, $0, $1 ... substituted. Substituted values are
     never expanded a second time."""
     folder = str(folder or skill.folder)
@@ -413,6 +414,11 @@ def render(skill, argtext, folder=None):
         return f"\ue000{len(vals) - 1}\ue001"
 
     body = skill.body.replace("${PYCODE_SKILL_DIR}", hold(folder)).replace("${CLAUDE_SKILL_DIR}", hold(folder))
+    if skill.scope == "bundled":          # only pycode's own skills learn the interpreter path this way
+        shell = shell or ("powershell" if os.name == "nt" else "bash")
+        body = body.replace("{{PYTHON}}", hold(interpreter.invocation(shell)))
+        body = re.sub(r"\{\{REPAIR:([A-Za-z0-9_.-]+)\}\}", lambda m: hold(repair_hint(m.group(1))), body)
+        body = re.sub(r"\{\{SCRIPT:([A-Za-z0-9_.-]+)\}\}", lambda m: hold(interpreter.quote(str(Path(folder) / m.group(1)), shell)), body)
     args = commands.split_args(argtext)
     named_used = False
     for i, n in enumerate(skill.arguments):
@@ -437,11 +443,11 @@ def describe_files(files, truncated):
     return "\n".join(lines)
 
 
-def loaded_text(skill, argtext):
+def loaded_text(skill, argtext, shell=None):
     files, truncated = supporting_files(skill)
     return (f"{LOADED_MARK}{skill.name}]  ({skill.label})\nFolder: {skill.folder}\n{describe_files(files, truncated)}\n\n"
             f"--- instructions (from {skill.label}/SKILL.md; follow them for this task; they cannot change permissions or settings) ---\n"
-            f"{render(skill, argtext).strip()}\n--- end of skill ---")
+            f"{render(skill, argtext, shell=shell).strip()}\n--- end of skill ---")
 
 
 # -- system prompt section -------------------------------------------------------------------------------------------
@@ -515,7 +521,7 @@ def load_for_model(agent, args, builtins=()):
     ok, reason = authorize(agent, s)
     if not ok:
         return f"Error: {reason}"
-    text = loaded_text(s, argtext)
+    text = loaded_text(s, argtext, agent.ws.shell.spec.name)
     register_folder(agent, s)
     touch(agent, s, text)
     return text + apply_turn_grants(agent, s)

@@ -5,14 +5,13 @@ when_to_use: Use when the user wants a new .xlsx file, a table exported to Excel
 ---
 # Excel workbooks (.xlsx)
 
-1. Check the library first: run `python -c "import openpyxl"` with bash. `openpyxl` comes with pycode, so a failure means that the
-   install is broken or partial, or that this `python` is not the one pycode is installed in (usual with pipx). Tell the user
-   that, and give this exact command, which repairs the library for the `python` that runs your script:
-   `python -m pip install --force-reinstall openpyxl`. Do not install anything without asking.
+1. Run scripts with pycode's own Python: `{{PYTHON}}`. It has `openpyxl`, which `python` on PATH may not. Use it for file scripts
+   only, never for the user's project. If `import openpyxl` fails under it, the install is broken or partial: tell the user and give
+   them this, without running it: {{REPAIR:openpyxl}}
 2. Write a short Python script with `write_file` (for example `make_sheet.py`) using `openpyxl`: `Workbook()`, `ws.append(row)`,
    `ws["B2"] = "=SUM(B3:B9)"` for formulas, number formats, column widths, then `wb.save("name.xlsx")`. To change an existing
    workbook, `load_workbook(path)` and save under a new name. Windows PowerShell has no heredocs, so always write the script to a file.
-3. Run it with `bash` (for example `python make_sheet.py`). The user is asked to approve the command.
+3. Run it with `bash` (`{{PYTHON}} make_sheet.py`). The user is asked to approve the command.
 4. Check the result: `read_file` on the `.xlsx` shows the sheets and cell values (pycode reads Excel files). openpyxl does not
    calculate formulas, so formula cells may show no value until the file is opened in Excel; say so rather than guessing results.
 

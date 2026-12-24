@@ -11,14 +11,14 @@ import fnmatch
 import json
 import re
 
-from . import config, settings, web
+from . import config, interpreter, settings, web
 
 ALIASES = {"bash": "bash", "shell": "bash", "edit": "edit_file", "write": "write_file", "read": "read_file",
            "delete": "delete_file", "edit_file": "edit_file", "write_file": "write_file",
            "read_file": "read_file", "delete_file": "delete_file", "grep": "grep", "glob": "glob",
            "list_dir": "list_dir", "ls": "list_dir", "bash_output": "bash_output", "bash_kill": "bash_kill",
            "todo_write": "todo_write", "webfetch": "web_fetch", "web_fetch": "web_fetch", "websearch": "web_search",
-           "web_search": "web_search", "skill": "skill"}
+           "web_search": "web_search", "skill": "skill", "notebook_edit": "notebook_edit", "notebookedit": "notebook_edit"}
 
 _COMPLEX = re.compile(r"\$\(|`|<|>|\n|\r")
 _SUBCOMMAND_TOOLS = {"git", "npm", "npx", "pnpm", "yarn", "pip", "pip3", "docker", "cargo", "go", "kubectl", "make", "uv", "poetry", "gh", "dotnet",
@@ -40,6 +40,12 @@ def _tool_matches(rule_tool, tool):
             return fnmatch.fnmatchcase(tool, rule_tool)
         return tool.startswith(rule_tool + "__")
     return rule_tool == tool
+
+
+def _restricts(rule_tool, tool):
+    """Deny and ask rules for edit_file or write_file also cover notebook_edit, which changes files too. Allow rules don't
+    carry over: an existing allow rule must not come to permit more than it did."""
+    return _tool_matches(rule_tool, tool) or (tool == "notebook_edit" and rule_tool in ("edit_file", "write_file"))
 
 
 def parse_rule(text):
@@ -102,6 +108,35 @@ def _match(pattern, text):
     return fnmatch.fnmatchcase(text, pattern) or fnmatch.fnmatchcase(text.replace("\\", "/"), pattern)
 
 
+# Python's own options that may sit between the interpreter and `-m`: -I, -u, -Im, -X utf8, -W error, py's -3.15.
+_BEFORE_M = re.compile(r"""(?:\s+(?:-[XW]\s*[^\s'"]+|-[bBdEiIOPqRsSuvx]+|-\d[\d.]*))*\s+-[bBdEiIOPqRsSuvx]*m\s*""")
+
+
+def _normalised(segment):
+    """`segment` with single spaces and without Python options before `-m`. For deny and ask matching only."""
+    s = segment.strip()
+    body = s[1:].lstrip() if s.startswith("&") else s
+    m = _PROGRAM.match(body)
+    if not m:
+        return re.sub(r"[ \t]+", " ", s)
+    head, rest = s[:len(s) - len(body)] + m.group(0), body[m.end():]
+    if _is_python(_prog(m.group(0))):
+        options = _BEFORE_M.match(rest)
+        if options:
+            rest = " -m " + rest[options.end():]
+    return head + re.sub(r"[ \t]+", " ", rest)
+
+
+def _restrict_targets(command, aliases=True):
+    """What a deny or ask rule (or a hook condition) is compared with: the command and its segments and, if `aliases`,
+    their normalised spellings and the bare `python`/`pip` spelling of any that runs pycode's own interpreter."""
+    base = [command] + split_command(command)
+    if not aliases:
+        return base
+    base += [_normalised(c) for c in base]
+    return base + [a for c in base for a in interpreter.aliases(c)]
+
+
 def _match_tool(tool, pattern, target):
     """Like _match, but `web_fetch(domain:github.com)` matches the URL's host by exact suffix (docs.github.com yes,
     evilgithub.com and github.com.evil.com no); other web_fetch patterns are matched against the whole URL."""
@@ -120,6 +155,19 @@ _INTERPRETERS = {"node", "nodejs", "deno", "bun", "ruby", "perl", "php", "java",
 _WRAPPERS = {"env", "sudo", "doas", "su", "runas", "nohup", "setsid", "xargs", "timeout", "nice", "time", "exec", "eval", "command",
              "builtin", "wsl", "busybox", "start", "call", "stdbuf", "watch"}
 _GLOB = re.compile(r"[*?\[]")
+
+
+# The program may be quoted (a path with spaces): '...', "...", PowerShell's '' and POSIX '"'"' escapes all stay one word.
+_PROGRAM = re.compile(r"""(?:'(?:[^']|'')*'|"[^"]*"|[^\s'"]+)+""")
+
+
+def _words(cmd):
+    """cmd.split(), except that PowerShell's leading `&` is dropped and a quoted program path is one word."""
+    s = cmd.strip()
+    if s.startswith("&"):
+        s = s[1:].lstrip()
+    m = _PROGRAM.match(s)
+    return [m.group(0)] + s[m.end():].split() if m else s.split()
 
 
 def _prog(tok):
@@ -252,6 +300,35 @@ def _classify(toks):
     return None, []
 
 
+def _package_tool(toks):
+    """(tool, args) for pip, pipx and uv, also as `python -m pip`; (None, []) for anything else."""
+    if not toks:
+        return None, []
+    prog, args = _prog(toks[0]), toks[1:]
+    if _is_python(prog) and args[:1] == ["-m"] and len(args) >= 2 and args[1] in ("pip", "pip3", "pipx", "uv", "ensurepip"):
+        prog, args = args[1], args[2:]
+    elif prog not in ("pip", "pip3", "pipx", "uv"):
+        return None, []
+    return ("pip" if prog == "pip3" else prog), args
+
+
+def _subcommand_depth(tool, args):
+    """How many words name what the command does (`pip list` 1, `uv pip list` 2), or 0 if that can't be told."""
+    depth = 2 if tool == "uv" and args[:1] in (["pip"], ["tool"]) else 1
+    words = args[:depth]
+    return depth if len(words) == depth and all(not w.startswith("-") and _plain(w) for w in words) else 0
+
+
+def _suggest_package_tool(cmd, toks, tool, args):
+    """A rule pinned to one subcommand. A rule that stopped at `pip`, `-m pip` or `uv pip` would also allow installs."""
+    depth = 0 if tool == "ensurepip" else _subcommand_depth(tool, args)
+    if depth:
+        return f"bash({' '.join(toks[:len(toks) - len(args) + depth])}*)"
+    if {"install", "run", "inject", "add"} & set(args) or _GLOB.search(cmd):
+        return None                                  # options first, then something that runs code
+    return f"bash({cmd})"                            # this exact command only
+
+
 def _positional(args):
     return [a for a in args if not a.startswith("-")]
 
@@ -281,6 +358,36 @@ def _suggest_path_rule(name, args):
     return f"{name}({parent}/*)" if parent else f"{name}({path})"
 
 
+def _respace(rule, command):
+    """Offers are built from words joined by one space; give them the command's own spacing, so that they match it."""
+    body = rule[len("bash("):-1]
+    stem = body.rstrip("*")
+    m = re.match(r"\s+".join(map(re.escape, stem.split())), command)
+    return f"bash({m.group(0)}{body[len(stem):]})" if m else rule
+
+
+def _allows(rule, command):
+    pattern = parse_rule(rule)[1]
+    return all(_match(pattern, s) for s in split_command(command))
+
+
+def _suggest_archive(command):
+    """(True, rule or None) if `command` runs an archive.py, else (False, None). Only `list` gets an offer that covers more
+    than the exact command, so that "always" never takes in extract, create, --replace or a raised limit."""
+    words = list(_PROGRAM.finditer(command))
+    at = 1 if len(words) > 1 and _is_python(_prog(words[0].group(0))) else 0
+    if not words or _prog(words[at].group(0)) != "archive.py":
+        return False, None
+    action = words[at + 1].group(0) if len(words) > at + 1 else ""
+    flags = any(w.group(0).replace("'", "").replace('"', "").startswith("-") for w in words[at + 1:])
+    tail = command[words[at].end():]                 # arguments only: a folder such as "(x86)" in a path is fine
+    if flags or _GLOB.search(command) or any(c in tail for c in "$@%("):
+        return True, None                            # a flag, or something the shell could turn into one
+    if action == "list" and len(words) > at + 2:
+        return True, f"bash({command[:words[at + 1].end()]} *)"
+    return True, f"bash({command})" if action in ("extract", "create") else None
+
+
 def suggest(name, args, scope="session"):
     """The rule we offer for 'always allow this', or None if we don't offer one.
 
@@ -293,20 +400,38 @@ def suggest(name, args, scope="session"):
         host = web.url_host(_target(name, args))
         return None if not host or web.is_ip_literal(host) else f"web_fetch(domain:{host})"      # never a broad rule for fetching
     if name != "bash":
-        if scope != "session" and name in ("write_file", "edit_file"):
+        if scope != "session" and name in ("write_file", "edit_file", "notebook_edit"):
             return _suggest_path_rule(name, args)
         return name
-    cmd = _target(name, args)
-    if not cmd or not is_simple(cmd) or len(split_command(cmd)) != 1:
+    command = _target(name, args)
+    if not command or not is_simple(command) or len(split_command(command)) != 1:
         return None
-    toks = cmd.split()
+    cmd = split_command(command)[0]                  # what allow rules are compared with: no leading `&`
+    archive, rule = _suggest_archive(cmd)
+    if not archive:
+        rule = _suggest_command(cmd, command.startswith("&"))
+        rule = rule and _respace(rule, cmd)
+    return rule if rule and _allows(rule, command) else None      # never offer a rule that would not match
+
+
+def _suggest_command(cmd, called):
+    toks = _words(cmd)
+    if not toks:
+        return None
     first = toks[0]
     prog = _prog(first)
+    if called and not _is_python(prog):
+        return None                                  # `& <anything>`: a rule starting with `&` would be far too broad
+    if _is_python(prog) and _GLOB.search(first):
+        return None                                  # a path with [ ] * ? would be read as a pattern
     if prog in _WRAPPERS:
         return None
     kind, after = _classify(toks)
     if kind is not None:
         return _suggest_classified(cmd, toks, kind, after)
+    tool, args = _package_tool(toks)
+    if tool:
+        return _suggest_package_tool(cmd, toks, tool, args)
     if is_interpreter(prog):
         return _suggest_interpreter(first, prog, toks[1:])
     sub = toks[1] if len(toks) > 1 and not toks[1].startswith("-") else None
@@ -339,20 +464,31 @@ def rule_warning(rule):
         return ("Warning: this rule lets every shell command run without asking. Deny rules and the shell-delete guard "
                 "still apply, but nothing else does.")
     wild_end = p[1].rstrip()[-1] in "*?"
-    plain = [w.rstrip("*?") for w in p[1].split()]
+    plain = [w.rstrip("*?") for w in _words(p[1])]
     plain = [w for w in plain if w]
     kind, after = _classify(plain)
     if kind == "run" and wild_end:
         return "Warning: this rule lets that command run any program or code its arguments name, without asking."
     if kind == "install" and wild_end and not (len(after) >= 2 and after[0] in ("-r", "--requirement")):
         return "Warning: this rule lets that command install any package without asking, and installing a package runs its code."
-    toks = p[1].split()
+    tool, args = _package_tool(plain)
+    if tool and tool != "ensurepip" and wild_end and not _subcommand_depth(tool, args) and kind is None:
+        return (f"Warning: this rule lets any {tool} command run without asking, including installs, and installing a package "
+                f"runs its code. A narrower rule names the subcommand, such as `{tool}{' pip' if tool == 'uv' else ''} list`.")
+    words = [w.group(0) for w in _PROGRAM.finditer(p[1].lstrip("& "))]
+    at = next((i for i, w in enumerate(words[:2]) if _prog(w.rstrip("*?")) == "archive.py"), None)
+    if at is not None and wild_end and words[at + 1:at + 2] != ["list"]:
+        return ("Warning: this rule lets archive.py extract and create without asking, including with --replace or a raised "
+                "limit. A narrower rule ends in `archive.py list *`.")
+    toks = _words(p[1]) or [p[1]]
     first = toks[0].rstrip("*?")
     prog = _prog(first) if first else ""
     if prog in _WRAPPERS:
         return f"Warning: this rule lets '{prog}' run whatever command follows it, without asking."
     if not is_interpreter(prog):
         return None
+    if _is_python(prog) and len(toks) == 1 and not wild_end:
+        return None                                  # exactly the bare interpreter, no arguments
     second = toks[1] if len(toks) > 1 else ""
     pinned = False
     if second and not second.startswith("-") and second.strip("*?"):
@@ -367,17 +503,18 @@ def rule_warning(rule):
             f"A narrower rule is bash({prog} <script>*).")
 
 
-def rule_matches(rule, name, args):
-    """Does the rule `tool(pattern)` apply to this tool call? (Used for hook `if` conditions; for bash, any segment may match.)"""
+def rule_matches(rule, name, args, aliases=True):
+    """Does the rule `tool(pattern)` apply to this tool call? (Used for hook `if` conditions; for bash, any segment may match.)
+    With `aliases=False`, only the command as written counts: what a match must pass before a hook may approve."""
     p = parse_rule(rule)
-    if not p or not _tool_matches(p[0], name):
+    if not p or not _restricts(p[0], name):
         return False
     _tool, pat = p
     if pat is None:
         return True
     target = _target(name, args)
     if name == "bash":
-        return _match(pat, target) or any(_match(pat, seg) for seg in split_command(target))
+        return any(_match(pat, c) for c in _restrict_targets(target, aliases))
     return _match_tool(name, pat, target)
 
 
@@ -561,15 +698,12 @@ class PermissionManager:
     def _hit(self, kind, tool, target):
         """Does any rule of this kind (deny or ask) match? For bash, any segment of a compound command matching is enough."""
         for t, pat in self._all(kind):
-            if not _tool_matches(t, tool):
+            if not _restricts(t, tool):
                 continue
             if pat is None:
                 return True
             if tool == "bash":
-                cands = [target] + split_command(target)
-                if any(_match(pat, c) or (pat.endswith("*") is False and pat in c) for c in cands):
-                    return True
-                if any(_match(pat, seg) for seg in split_command(target)):
+                if any(_match(pat, c) or (pat.endswith("*") is False and pat in c) for c in _restrict_targets(target)):
                     return True
             elif _match_tool(tool, pat, target):
                 return True

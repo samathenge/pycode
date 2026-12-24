@@ -6,7 +6,7 @@ import platform
 import re
 from pathlib import Path
 
-from . import gitinfo, images, richfiles, textio, ui, web, websearch
+from . import gitinfo, images, interpreter, notebook, richfiles, textio, ui, web, websearch
 from . import todos as todolist
 from .errors import ToolError
 from .ui import escape
@@ -30,6 +30,8 @@ def t_read_file(ws, path, offset=1, limit=2000, pages=None):
         raise ToolError(f"Not a file: {path}")
     if richfiles.is_rich(p):
         r = richfiles.read_rich(p, pages)
+        if richfiles.kind_of(p) == "ipynb":
+            ws.mark_known(p)          # notebook_edit needs the model to have read it
         return richfiles.label(path, r.summary) + "\n" + r.text
     if images.has_image_ext(p):
         desc = images.describe_file(p)
@@ -175,6 +177,12 @@ def t_edit_file(ws, path, old_string, new_string, replace_all=False):
     return f"Edited {path}"
 
 
+def t_notebook_edit(ws, path, cell, mode="replace", source=None, cell_type=None):
+    p, _old, new, layout, _before, _after, message = notebook.compute(ws, path, cell, mode, source, cell_type)
+    _commit(ws, p, new, layout)
+    return f"{path}: {message}"
+
+
 def t_delete_file(ws, path):
     """Move a file or folder to the Recycle Bin / Trash. Never deletes permanently."""
     p = ws.safe_path(path)
@@ -266,7 +274,7 @@ _DELETE_RE = re.compile(
 
 
 def looks_like_delete(command):
-    return bool(_DELETE_RE.search(command or ""))
+    return bool(_DELETE_RE.search(interpreter.mask(command or "")))
 
 
 # -- registry -----------------------------------------------------------------------------
@@ -280,7 +288,7 @@ S = {"type": "string"}
 TOOLS = {
     "read_file": (t_read_file, _fn("read_file", "Read a text file with line numbers. You must read a file before editing or overwriting it. "
                   "Also reads PDF, Jupyter notebook (.ipynb), Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files as extracted text (read-only; "
-                  "they cannot be edited with edit_file/write_file). For an image it only describes the file.",
+                  "edit_file/write_file cannot change them; use notebook_edit for notebook cells). For an image it only describes the file.",
                   {"path": S, "offset": {"type": "integer", "description": "1-based start line"},
                    "limit": {"type": "integer", "description": "max lines (default 2000)"},
                    "pages": {"type": "string", "description": "PDF pages, notebook cells or slides to read, e.g. \"3\", \"1-5\" or \"6-\" (1-based); at most 20 PDF pages per call"}}, ["path"])),
@@ -289,6 +297,15 @@ TOOLS = {
     "edit_file": (t_edit_file, _fn("edit_file", "Replace an exact string in a file. old_string must be unique unless replace_all is true. The file must have been read first.",
                   {"path": S, "old_string": S, "new_string": S, "replace_all": {"type": "boolean"}},
                   ["path", "old_string", "new_string"])),
+    "notebook_edit": (t_notebook_edit, _fn("notebook_edit",
+                      "Replace, insert or delete one cell of a Jupyter notebook (.ipynb). The notebook must have been read with read_file first. "
+                      "Never runs anything. Replacing or inserting a code cell leaves it with no output. Cell numbers shift after insert and delete.",
+                      {"path": S,
+                       "cell": {"type": "integer", "description": "1-based cell number as read_file shows it; for insert, the number the new cell will get"},
+                       "mode": {"type": "string", "enum": list(notebook.MODES), "description": "default replace"},
+                       "source": {"type": "string", "description": "the cell's complete new source (replace and insert)"},
+                       "cell_type": {"type": "string", "enum": list(notebook.TYPES), "description": "insert: default code; replace: unchanged if omitted"}},
+                      ["path", "cell"])),
     "list_dir": (t_list_dir, _fn("list_dir", "List files in a directory.", {"path": S}, [])),
     "glob": (t_glob, _fn("glob", "Find files by glob pattern, e.g. '**/*.py' or '*.md'.", {"pattern": S}, ["pattern"])),
     "grep": (t_grep, _fn("grep", "Regex search file contents.",
@@ -346,7 +363,7 @@ TOOLS = {
 }
 READONLY = {"read_file", "list_dir", "glob", "grep", "bash_output", "todo_write", "skill"}   # todo_write only changes in-memory state
 PLAN_TOOLS = READONLY | {"exit_plan_mode", "task"}      # a subagent started in plan mode is itself read-only
-NEEDS_APPROVAL = {"write_file", "edit_file", "bash", "delete_file", "web_fetch", "web_search"}      # web tools are not in PLAN_TOOLS: no network in plan mode
+NEEDS_APPROVAL = {"write_file", "edit_file", "notebook_edit", "bash", "delete_file", "web_fetch", "web_search"}      # web tools are not in PLAN_TOOLS: no network in plan mode
 WEB_TOOLS = {"web_fetch", "web_search"}
 
 
@@ -369,6 +386,8 @@ def precheck(ws, name, args):
         compute_write(ws, args["path"], args["content"])
     elif name == "edit_file":
         compute_edit(ws, args["path"], args["old_string"], args["new_string"], args.get("replace_all", False))
+    elif name == "notebook_edit":
+        notebook.compute(ws, args["path"], args["cell"], args.get("mode", "replace"), args.get("source"), args.get("cell_type"))
     elif name == "task":
         if not isinstance(args.get("prompt"), str) or not args["prompt"].strip():
             raise ToolError("task needs a non-empty 'prompt' for the subagent")
@@ -404,6 +423,12 @@ def preview(ws, name, args):
     try:
         if name == "write_file":
             p, old, new, _ = compute_write(ws, args["path"], args["content"])
+        elif name == "notebook_edit":
+            # the diff shows the cell's source, not the notebook's JSON
+            _p, _o, _n, _layout, old, new, message = notebook.compute(
+                ws, args["path"], args["cell"], args.get("mode", "replace"), args.get("source"), args.get("cell_type"))
+            c.print(f"[dim]{escape(message.replace('it was not run', 'it will not be run'))} "
+                    f"Outputs of a changed code cell are cleared.[/]", highlight=False)
         else:
             p, old, new, _ = compute_edit(ws, args["path"], args["old_string"], args["new_string"], args.get("replace_all", False))
     except (ToolError, KeyError):

@@ -46,8 +46,10 @@ def refuse_edit(path):
     if k is None:
         return
     ext = Path(path).suffix.lower()
+    if k == "ipynb":
+        raise ToolError(f"{Path(path).name} ({ext}) can't be edited or written as text. Read it with read_file, then change its cells "
+                        f"with notebook_edit.")
     how = {"pdf": "a PDF library",
-           "ipynb": "the json module (or nbformat)",
            "docx": "python-docx", "xlsx": "openpyxl", "pptx": "python-pptx"}[k]
     raise ToolError(f"{Path(path).name} ({ext}) can't be edited or written as text. Write a short Python script that uses {how} "
                     f"and run it through bash instead (reading it with read_file is fine).")

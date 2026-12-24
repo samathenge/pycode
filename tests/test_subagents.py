@@ -42,7 +42,7 @@ def answers(monkeypatch, *replies):
     return seen
 
 
-ALL = {"read_file", "list_dir", "glob", "grep", "bash", "bash_output", "bash_kill", "write_file", "edit_file", "delete_file", "skill",
+ALL = {"read_file", "list_dir", "glob", "grep", "bash", "bash_output", "bash_kill", "write_file", "edit_file", "notebook_edit", "delete_file", "skill",
        "web_fetch", "web_search"}
 RO = {"read_file", "list_dir", "glob", "grep"}
 

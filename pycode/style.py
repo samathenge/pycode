@@ -113,9 +113,9 @@ def print_narration(text):
 
 
 # -- step rows -----------------------------------------------------------------------------------------------------
-_NAMES = {"read_file": "read", "write_file": "write", "edit_file": "edit", "delete_file": "delete", "list_dir": "list",
+_NAMES = {"read_file": "read", "write_file": "write", "edit_file": "edit", "notebook_edit": "notebook", "delete_file": "delete", "list_dir": "list",
           "web_fetch": "fetch", "web_search": "search", "bash_output": "output", "bash_kill": "kill", "todo_write": "todos"}
-_FILE_TOOLS = ("read_file", "write_file", "edit_file", "delete_file", "list_dir")
+_FILE_TOOLS = ("read_file", "write_file", "edit_file", "notebook_edit", "delete_file", "list_dir")
 
 
 def describe(agent, name, args, key=None):

@@ -147,7 +147,7 @@ See "Using a provider that isn't in the list" above for the interactive route.
 
 ## Bundled skills and extras
 
-**Bundled skills.** pycode ships three small skills inside the package: `docx`, `xlsx` and `pptx`. Each is a short set of instructions (a `SKILL.md`) telling the model how to create a Word, Excel or PowerPoint file by writing a short Python script and running it, which you approve like any other command. They need no setup to be listed or loaded (`/skills` shows them), and they rank below your own and your project's skills of the same name (see "Skills").
+**Bundled skills.** pycode ships six small skills inside the package: `docx`, `xlsx`, `pptx`, `pdf`, `images` and `archives`. Each is a short set of instructions (a `SKILL.md`; `archives` also has a script) for making or changing files with a short Python script, which you approve like any other command. They need no setup to be listed or loaded (`/skills` shows them), and they rank below your own and your project's skills of the same name (see "Skills").
 
 **Files work out of the box.** A normal install includes everything needed to read PDF, Word, Excel and PowerPoint files, shrink large images and create these file types from Python scripts:
 
@@ -160,9 +160,9 @@ See "Using a provider that isn't in the list" above for the interactive route.
 
 The older extras still work and add nothing new, so `pycode-terminal-agent[pdf]`, `pycode-terminal-agent[office]`, `pycode-terminal-agent[images]` and `pycode-terminal-agent[all]` in old instructions are fine.
 
-**Scripts and `pipx`.** pycode reads files with its own Python, but a script runs with whatever `python` your shell finds. With `pipx` (or a virtual environment that isn't activated) that can be a different Python without these libraries. To create files from scripts there, install the one you need into that Python, for example `python -m pip install python-docx`.
+**Scripts under `pipx`, `uv tool` or an unactivated venv.** The `python` your shell finds may not have these libraries, so pycode tells the model the full path of its own Python and the model uses it for file scripts only. Your project's tests and installs keep using your Python, and PATH is not changed. Permission prompts show the full path. Deny and ask rules written for `python` or `pip` also apply to it; allow rules don't, so approve it once with `a` or `p`.
 
-**If pycode says a library is missing,** the install is broken or partial. The message shows the command that repairs it (`pipx reinstall pycode-terminal-agent`, or `python -m pip install --force-reinstall <library>` using pycode's own Python). pycode never runs it for you.
+**If pycode says a library is missing,** the install is broken or partial. The message shows the command that repairs it (for example `pipx reinstall pycode-terminal-agent`, `uv tool upgrade --reinstall pycode-terminal-agent`, or `pip install --force-reinstall <library>` using pycode's own Python). pycode never runs it for you.
 
 ## Safety model on one screen
 
@@ -228,7 +228,7 @@ Each finished reply sits between two short green lines, followed by a summary su
 
 ## Tools the model gets
 
-`read_file`, `write_file`, `edit_file` (exact string replace), `list_dir`, `glob`, `grep`, `bash` (with `background` mode), `bash_output`, `bash_kill`, `delete_file`, `todo_write` (the model's to-do list), `task` (run a subagent), `skill` (load a skill; see "Skills"), `web_fetch` and `web_search` (ask first; see "Web tools"), and `exit_plan_mode` (plan mode only).
+`read_file`, `write_file`, `edit_file` (exact string replace), `notebook_edit` (replace, insert or delete one notebook cell), `list_dir`, `glob`, `grep`, `bash` (with `background` mode), `bash_output`, `bash_kill`, `delete_file`, `todo_write` (the model's to-do list), `task` (run a subagent), `skill` (load a skill; see "Skills"), `web_fetch` and `web_search` (ask first; see "Web tools"), and `exit_plan_mode` (plan mode only).
 
 **Read before edit.** The model must `read_file` an existing file before it can edit or overwrite it, and if the file changed on disk since it was read (you edited it, a tool rewrote it), the edit is refused until it reads again. Line endings (CRLF/LF) are preserved.
 
@@ -281,7 +281,7 @@ In plan mode the model can only read and search. When it has a plan it calls `ex
 
 ### Undo
 
-Before `write_file`/`edit_file` changes a file, a backup is saved under `~/.pycode/checkpoints/`. `/undo` rolls back everything the last prompt changed (files it created go to the Recycle Bin/Trash); `/checkpoints` lists them. Changes made by shell commands are **not** tracked. Backups older than 14 days are removed.
+Before `write_file`/`edit_file`/`notebook_edit` changes a file, a backup is saved under `~/.pycode/checkpoints/`. `/undo` rolls back everything the last prompt changed (files it created go to the Recycle Bin/Trash); `/checkpoints` lists them. Changes made by shell commands are **not** tracked. Backups older than 14 days are removed.
 
 ### Shell
 
@@ -329,7 +329,7 @@ Without the flag, pycode prints "this model is not marked as vision-capable; use
 
 ### PDF, notebooks and Office files
 
-`read_file` and `@file` turn these into plain text (read-only; `edit_file` and `write_file` refuse them):
+`read_file` and `@file` turn these into plain text (read-only; `edit_file` and `write_file` refuse them, and `.ipynb` cells are changed with `notebook_edit`):
 
 | Type | Read with |
 |---|---|
@@ -442,7 +442,7 @@ Hooks are commands you configure that pycode runs automatically. The config shap
 ```
 
 - **Events:** `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `SessionStart` (source `startup`, `resume`, `clear`), `SessionEnd` (reason `exit`, `clear`), `Stop` (a turn finished normally), `SubagentStop` (a subagent finished). Other event names (`PreCompact`, `Notification`, ...) are accepted and ignored with one note. Only `"type": "command"` handlers run.
-- **Matcher** (tool events): empty or `*` = every tool; letters/digits/`_`/`-`/spaces/commas/`|` = a list of exact names; anything else is a regular expression (`re.search`, unanchored). Claude Code's tool names are understood: `Bash`, `Edit`, `Write`, `Read`, `Glob`, `Grep`, `LS`, `WebFetch`, `WebSearch` = `bash`, `edit_file`, `write_file`, `read_file`, `glob`, `grep`, `list_dir`, `web_fetch`, `web_search`; a regex is tried against both names. `if` uses the permission-rule syntax and is checked on tool events only. For the other events the matcher is ignored.
+- **Matcher** (tool events): empty or `*` = every tool; letters/digits/`_`/`-`/spaces/commas/`|` = a list of exact names; anything else is a regular expression (`re.search`, unanchored). Claude Code's tool names are understood: `Bash`, `Edit`, `Write`, `Read`, `Glob`, `Grep`, `LS`, `WebFetch`, `WebSearch` = `bash`, `edit_file`, `write_file`, `read_file`, `glob`, `grep`, `list_dir`, `web_fetch`, `web_search`; a regex is tried against both names. A matcher for `edit_file` or `write_file` also covers `notebook_edit` (`NotebookEdit`). `if` uses the permission-rule syntax and is checked on tool events only. For the other events the matcher is ignored.
 - **Input:** one JSON object on stdin (ASCII-escaped, so it is valid UTF-8 everywhere): `session_id`, `cwd`, `permission_mode`, `hook_event_name`; tool events add `tool_name` (pycode's name), `tool_input`, `tool_use_id` (and `agent`, the subagent's name, when a subagent made the call); `PostToolUse` adds `tool_response` (clipped to 10,000 characters). **Difference from Claude Code:** Claude Code passes a structured object for some tools; pycode passes the result text as a string, and fires `PostToolUse` after any executed call, including one whose result is an error. A hook written for Claude Code that reads fields inside `tool_response` needs adapting. `permissionDecision: "defer"` and `updatedInput` are not supported (ignored); `UserPromptSubmit` adds `prompt`; `SessionStart` adds `source`, `SessionEnd` adds `reason`. Environment: `PYCODE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` (the project folder).
 - **Exit codes:** `0` go on; `2` blocking: for `PreToolUse` the call is not run and stderr goes to the model as the reason, for `UserPromptSubmit` the prompt is rejected and stderr is shown to you, for `PostToolUse` stderr goes to the model as feedback (the tool already ran); for the other events stderr is shown to you. Any other exit code: one warning, then carry on. (`Stop` is notification-only in pycode: a hook can't re-open a finished turn.)
 - **JSON on exit 0:** `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow|deny|ask", "permissionDecisionReason": "...", "additionalContext": "..."}, "systemMessage": "..."}`. `deny` blocks; `ask` forces the normal prompt even if an allow rule matches; `allow` skips the prompt but **never** overrides a deny rule, an ask rule or the shell-delete guard. `additionalContext` (capped at 10,000 characters) is added to the tool result or the prompt; `systemMessage` is shown to you. Plain text on stdout from `UserPromptSubmit` and `SessionStart` is added as context.
@@ -492,7 +492,7 @@ A skill is a folder with a `SKILL.md` (instructions for the model) and, optional
 | project, read only | `<project>/.claude/skills/<name>/SKILL.md` |
 | user | `~/.pycode/skills/<name>/SKILL.md` |
 | user, read only | `~/.claude/skills/<name>/SKILL.md` |
-| bundled | inside the pycode package: `docx`, `xlsx`, `pptx` |
+| bundled | inside the pycode package: `docx`, `xlsx`, `pptx`, `pdf`, `images`, `archives` |
 
 Precedence is project, then user, then bundled; within a scope `.pycode` beats `.claude`. Subfolders of a skill folder are supporting files, not more skills. At most 200 skills; `SKILL.md` at most 100 KB; at most 100 supporting files are listed. Names follow the custom-command rules, and `anthropic-skills`, `synced` and Windows device names (`CON`, `NUL`, `COM1`, ...) are refused. Edits are picked up on the next use: `/skills`, every `skill` call and the start of every prompt re-read the folders (no file watcher).
 
@@ -504,7 +504,9 @@ Precedence is project, then user, then bundled; within a scope `.pycode` beats `
 
 **`/skills`** lists every skill with its source (bundled, user, project, `.claude`), state (available, model-only, user-only, disabled by trust, shadowed by another) and the first 80 characters of its description; `/skills <name>` shows the full description, folder and files.
 
-**Bundled skills.** `docx`, `xlsx` and `pptx` are short guides for making Word, Excel and PowerPoint files: check that the script's `python` can import the library (it comes with pycode; see "Bundled skills and extras" if not), write a small Python script with `write_file`, run it with `bash` (you approve it), read the result back with `read_file`, and never overwrite your original. PDF, notebook and Office files are read-only to `edit_file`.
+**Bundled skills.** `docx`, `xlsx`, `pptx`, `pdf`, `images` and `archives` are short guides. File scripts run with pycode's own Python (the interpreter pycode is installed in), so the bundled libraries are there under pipx, uv tool or an unactivated venv; your project's tests and installs keep using your own Python, and PATH is not changed. The `pdf` skill creates, merges, splits, rotates and extracts pages; editing text inside an existing PDF is not supported. The `archives` skill uses its own script, which refuses entries that leave the target folder, links, and oversized archives, asks before replacing files, and never runs anything. No skill overwrites your original.
+
+**Notebooks.** `notebook_edit` replaces, inserts or deletes a cell. It asks like `edit_file`, needs the notebook to have been read, can be undone with `/undo`, and never runs a cell. A changed code cell loses its old output. Deny and ask rules for `edit_file`/`write_file` cover it too; allow rules don't, so use `/allow notebook_edit` for that.
 
 Example, `.pycode/skills/changelog/SKILL.md`:
 

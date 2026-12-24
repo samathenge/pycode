@@ -36,7 +36,7 @@ from .shell import kill_tree
 EVENTS = ("PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "SessionEnd", "Stop", "SubagentStop")
 TOOL_EVENTS = ("PreToolUse", "PostToolUse")
 DEFAULT_TIMEOUT, MAX_TIMEOUT, OUT_CAP, CONTEXT_CAP = 30, 600, 10_000, 10_000
-CLAUDE_NAME = {"bash": "Bash", "edit_file": "Edit", "write_file": "Write", "read_file": "Read", "glob": "Glob", "grep": "Grep",
+CLAUDE_NAME = {"bash": "Bash", "edit_file": "Edit", "write_file": "Write", "notebook_edit": "NotebookEdit", "read_file": "Read", "glob": "Glob", "grep": "Grep",
                "list_dir": "LS", "web_fetch": "WebFetch", "web_search": "WebSearch"}
 _NAME_LIST = re.compile(r"^[\w\- ,|]+$")
 
@@ -71,6 +71,8 @@ class Matcher:
         if self.error:
             return False
         names = {tool, CLAUDE_NAME.get(tool)} - {None}
+        if tool == "notebook_edit":          # a hook that guards file edits guards notebook edits too
+            names |= {"edit_file", "Edit", "write_file", "Write"}
         if self.names is not None:
             return any(_norm(n) in self.names for n in names)
         return any(self.regex.search(n) for n in names)
@@ -295,15 +297,18 @@ class HookManager:
                     continue
                 if h.if_rule and not permissions.rule_matches(h.if_rule, tool, args or {}):
                     continue
+            # a condition met only through a normalised or bare `python`/`pip` spelling may block or ask, never approve
+            may_allow = not (event in TOOL_EVENTS and h.if_rule
+                             and not permissions.rule_matches(h.if_rule, tool, args or {}, aliases=False))
             outcome = run_command(ws.shell.spec, h.command, payload, h.timeout, ws.root, env)
-            self._apply(event, h, outcome, res)
+            self._apply(event, h, outcome, res, may_allow)
             if res.blocked:
                 break
         for m in res.messages:
             ui.console.print(m, style="dim", markup=False, highlight=False)
         return res
 
-    def _apply(self, event, h, o, res):
+    def _apply(self, event, h, o, res, may_allow=True):
         key = f"{id(h)}"
         if o.timed_out or o.error:
             why = f"timed out after {h.timeout:g}s" if o.timed_out else o.error
@@ -343,7 +348,7 @@ class HookManager:
                 res.blocked, res.reason, res.decision = True, reason or "denied by a hook", "deny"
             elif decision == "ask":
                 res.decision = "ask"
-            elif decision == "allow" and res.decision != "ask":
+            elif decision == "allow" and may_allow and res.decision != "ask":
                 res.decision = "allow"
         elif str(data.get("decision", "")).lower() == "block":
             reason = str(data.get("reason", "")).strip() or "blocked by a hook"

@@ -278,7 +278,8 @@ def test_repair_hint_targets_pycodes_own_python(monkeypatch, os_name, exe, expec
 def test_edit_and_write_refused(ws, name):
     if not name.startswith("new"):
         (ws.root / name).write_bytes(b"x")
-    with pytest.raises(ToolError, match="can't be edited or written as text.*bash"):
+    how = "notebook_edit" if name.endswith(".ipynb") else "bash"
+    with pytest.raises(ToolError, match=f"can't be edited or written as text.*{how}"):
         tools.t_write_file(ws, name, "hello")
     with pytest.raises(ToolError, match="can't be edited or written as text"):
         tools.t_edit_file(ws, name, "x", "y")

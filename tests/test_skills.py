@@ -706,12 +706,12 @@ def test_subagent_cannot_load_an_unapproved_project_skill_when_the_parent_cannot
 # -- bundled skills -------------------------------------------------------------------------------------------------------------------------
 def test_bundled_skills_are_present_valid_and_minimal():
     root = skills.BUNDLED_DIR
-    assert sorted(p.name for p in root.iterdir() if p.is_dir()) == ["docx", "pptx", "xlsx"]
+    assert sorted(p.name for p in root.iterdir() if p.is_dir()) == ["archives", "docx", "images", "pdf", "pptx", "xlsx"]
     for name, lib in (("docx", "python-docx"), ("xlsx", "openpyxl"), ("pptx", "python-pptx")):
         folder = root / name
         assert [p.name for p in folder.iterdir()] == ["SKILL.md"]
         text = (folder / "SKILL.md").read_text(encoding="utf-8")
-        assert f"python -m pip install --force-reinstall {lib}`" in text and "broken or partial" in text and "read_file" in text and "heredoc" in text
+        assert f"{{{{REPAIR:{lib}}}}}" in text and "{{PYTHON}}" in text and "broken or partial" in text and "read_file" in text and "heredoc" in text
         assert "Never overwrite" in text and "PDF, notebook or Office files" in text
         assert len(text) < 4000
     found, warns = skills.discover("/nonexistent-root")
