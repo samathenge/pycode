@@ -1,5 +1,6 @@
 """Brief 8: allow rules don't cover commands hidden inside another; notebook_edit hook approvals."""
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -71,7 +72,7 @@ def test_real_powershell_runs_these_and_we_ask(command):
     assert "RAN" in out.split() and not permissions.is_simple(command, "powershell")
 
 
-@pytest.mark.skipif(not shutil.which("bash"), reason="no bash")
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="no real bash (on Windows it may be the WSL launcher)")
 def test_real_bash_runs_this_and_we_ask():
     command = 'true "\\"" ; echo RAN "x"'
     out = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=60).stdout
