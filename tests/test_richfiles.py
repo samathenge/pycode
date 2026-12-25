@@ -270,6 +270,7 @@ def test_repair_hint_targets_pycodes_own_python(monkeypatch, os_name, exe, expec
     monkeypatch.setattr(errors.sys, "executable", exe)
     monkeypatch.setattr(errors.sys, "prefix", "/some/env")
     monkeypatch.setattr(errors, "os", SimpleNamespace(name=os_name))
+    monkeypatch.setattr(errors.importlib.util, "find_spec", lambda name: object())      # pip present, whatever runs the tests
     assert repair_hint("pypdf").endswith(expected)
 
 

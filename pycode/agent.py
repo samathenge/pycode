@@ -255,6 +255,7 @@ class Agent:
                  debug=False, block_shell_delete=True, window_source="config"):
         self.provider, self.model, self.base_url, self.api_key = provider, model, base_url, api_key
         self.ws, self.perms = ws, perms
+        perms.shell = ws.shell.spec.name
         self.mode = mode
         self.window = int(window)
         self.window_source = window_source   # flag | provider config | config | server | command | assumed
@@ -530,8 +531,8 @@ class Agent:
             self.mcp.preview(name, args)
         else:
             T.preview(self.ws, name, args)
-        rule = None if forced else suggest(name, args)                       # for 'a' (this session)
-        prule = None if forced else suggest(name, args, scope="project")     # for 'p' (saved); narrower for file edits
+        rule = None if forced else suggest(name, args, shell=self.perms.shell)                        # for 'a' (this session)
+        prule = None if forced else suggest(name, args, "project", self.perms.shell)                    # for 'p' (saved); narrower for file edits
         if forced:
             ui.console.print("[dim]A rule or hook asks for confirmation every time for this call.[/]")
         opts = r"\[y]es / \[n]o"

@@ -27,8 +27,9 @@ def bash(command):
     return {"command": command}
 
 
-def perms(tmp_path, kind, rule):
+def perms(tmp_path, kind, rule, shell=None):
     p = PermissionManager(tmp_path)
+    p.shell = shell
     assert p.add(kind, rule, "session") is None
     return p
 
@@ -46,9 +47,9 @@ OFFERED = ["{py} make_pdf.py", "{py}  make_pdf.py  out.pdf", "{py}", "{py} -m py
 def test_every_offer_matches_its_command_and_does_not_warn(exe, template, shell, tmp_path):
     command = template.replace("{py}", interpreter.invocation(shell))
     for scope in ("session", "project"):
-        rule = suggest("bash", bash(command), scope)
+        rule = suggest("bash", bash(command), scope, shell)
         assert rule, command
-        assert perms(tmp_path, "allow", rule).check("bash", bash(command)) == "allow", rule
+        assert perms(tmp_path, "allow", rule, shell).check("bash", bash(command)) == "allow", rule
         assert permissions.rule_warning(rule) is None, rule
 
 
@@ -67,9 +68,9 @@ def command_for(shell, rest, quoted=True):
 @pytest.mark.parametrize("quoted", [True, False])
 @pytest.mark.parametrize("shell", SHELLS)
 def test_list_offer_covers_only_list(exe, shell, quoted, tmp_path):
-    rule = suggest("bash", bash(command_for(shell, "list a.zip", quoted)))
+    rule = suggest("bash", bash(command_for(shell, "list a.zip", quoted)), shell=shell)
     assert rule and rule.endswith("list *)") and permissions.rule_warning(rule) is None
-    p = perms(tmp_path, "allow", rule)
+    p = perms(tmp_path, "allow", rule, shell)
     assert p.check("bash", bash(command_for(shell, "list b.zip", quoted))) == "allow"
     for other in ("extract evil.zip . --replace --max-bytes 9999999999", "extract a.zip out", "create n.zip x"):
         assert p.check("bash", bash(command_for(shell, other, quoted))) == "ask", other
@@ -79,15 +80,15 @@ def test_list_offer_covers_only_list(exe, shell, quoted, tmp_path):
 def test_extract_and_create_get_exact_offers_or_none(exe, shell, tmp_path):
     for rest in ("extract a.zip out", "create n.zip src"):
         command = command_for(shell, rest)
-        rule = suggest("bash", bash(command))
+        rule = suggest("bash", bash(command), shell=shell)
         assert rule and "*" not in rule and permissions.rule_warning(rule) is None
-        p = perms(tmp_path, "allow", rule)
+        p = perms(tmp_path, "allow", rule, shell)
         assert p.check("bash", bash(command)) == "allow"
         assert p.check("bash", bash(command + " --replace")) == "ask"
     for rest in ("extract a.zip . --replace", "extract a.zip . '--replace'", "extract a.zip . --max-bytes 99",
                  "extract a.zip . --max-files=99", "list a.zip --max-bytes 99", "create n.zip .git --include-git",
                  "extract a.zip $flags", "extract *.zip out"):
-        assert suggest("bash", bash(command_for(shell, rest))) is None, rest
+        assert suggest("bash", bash(command_for(shell, rest)), shell=shell) is None, rest
 
 
 @pytest.mark.parametrize("rule", ["bash('/o/python' s/archive.py*)", "bash(python archive.py *)",
@@ -176,7 +177,7 @@ def run_hook(monkeypatch, condition, command, decision):
     """Run one PreToolUse hook with `if: condition` that answers `decision`; returns the HookResult."""
     reply = json.dumps({"hookSpecificOutput": {"permissionDecision": decision}}).encode()
     monkeypatch.setattr(hooks, "run_command", lambda *a: hooks.Outcome(0, reply, b"", False, None))
-    handler = SimpleNamespace(if_rule=condition, command="h", timeout=5, matcher=SimpleNamespace(matches=lambda t: True),
+    handler = SimpleNamespace(if_rule=condition, command="h", timeout=5, matcher=SimpleNamespace(matches=lambda t, extended=True: True),
                               short=lambda n=70: "h", on_failure="continue")
     ws = SimpleNamespace(root=Path("."), shell=SimpleNamespace(spec=None, _env=dict))
     runner = hooks.HookManager.__new__(hooks.HookManager)

@@ -88,8 +88,68 @@ def split_command(command):
     return [s.strip() for s in segs if s.strip()]
 
 
-def is_simple(command):
-    return not _COMPLEX.search(command)
+# Quote characters per shell. PowerShell also treats curly quotes as quotes; cmd knows only the double quote.
+_QUOTES = {"powershell": ("'\u2018\u2019\u201a\u201b", '"\u201c\u201d\u201e'), "bash": ("'", '"'), "cmd": ('"',)}
+_PLAIN_VARIABLE = re.compile(r"\$\{(?:env:)?[A-Za-z_]\w*\}")
+
+
+def _nests(command, shell):
+    """Could `shell` (powershell | bash | cmd) run something inside `command` that split_command() does not show as a
+    separate command? Walks the line with that shell's quoting, next to split_command's simpler view of it."""
+    text = command.strip()
+    if shell == "cmd":
+        # %VAR% and %VAR:anything% (the part after `:` may hold spaces or quotes, which then vanish from the line)
+        if re.search(r'%[^%\s"]+%|%[^%]*:[^%]*%', text):
+            return True                                  # expanded before parsing: the value can add commands
+        if any(re.match(r"@|\(|(for|if)\b", s, re.I) for s in split_command(text)):
+            return True                                  # in cmd, parentheses run things only in these forms
+    if shell == "bash" and ("@P}" in text or re.search(r"\$\{[\s|]", text)):
+        return True                                      # ${x@P} and bash 5.3's ${ command; }
+    if shell == "powershell" and "--%" in text:
+        return True
+    special = {"powershell": "(){}", "bash": "()", "cmd": ""}[shell]
+    escape = {"powershell": "", "bash": "\\", "cmd": "^"}[shell]      # PowerShell's backtick already asks
+    quote = naive = None                                 # the open quote: as the shell sees it, and as split_command does
+    i = 0
+    starts_word = True                                   # only there does `#` begin a comment
+    while i < len(text):
+        c, step = text[i], 1
+        literal = (quote == "'" and shell == "bash") or (quote and shell == "cmd")
+        if quote is None:
+            if c == "#" and shell != "cmd" and starts_word:
+                return False                             # a comment runs nothing
+            if shell == "bash" and text[i:i + 2] == "$'":
+                return True                              # ANSI-C quoting has its own escapes
+            variable = _PLAIN_VARIABLE.match(text, i)
+            if variable:
+                i, starts_word = variable.end(), False
+                continue
+            if c in special:
+                return True
+            if c in ";|&" and naive:
+                return True                              # a real separator that split_command takes for quoted text
+            quote = next((group for group in _QUOTES[shell] if c in group), None)
+            quote = quote[0] if quote else None
+        elif any(quote == group[0] and c in group for group in _QUOTES[shell]):
+            quote = None
+        starts_word = quote is None and c in " \t;|&"
+        if c == escape and not literal:
+            step, starts_word = 2, False
+        for ch in text[i:i + step]:                      # keep split_command's view in step
+            if naive == ch:
+                naive = None
+            elif naive is None and ch in "'\"":
+                naive = ch
+        i += step
+    return quote is not None
+
+
+def is_simple(command, shell=None):
+    """False if an allow rule must not approve `command`. With no known shell, it must be simple in all of them."""
+    if _COMPLEX.search(command):
+        return False
+    shells = [{"sh": "bash"}.get(shell, shell)] if shell else list(_QUOTES)
+    return not any(_nests(command, s) for s in shells)
 
 
 def _target(name, args):
@@ -367,6 +427,7 @@ def _respace(rule, command):
 
 
 def _allows(rule, command):
+    """Do the command's segments all match `rule`? (is_simple is checked by the caller.)"""
     pattern = parse_rule(rule)[1]
     return all(_match(pattern, s) for s in split_command(command))
 
@@ -388,7 +449,7 @@ def _suggest_archive(command):
     return True, f"bash({command})" if action in ("extract", "create") else None
 
 
-def suggest(name, args, scope="session"):
+def suggest(name, args, scope="session", shell=None):
     """The rule we offer for 'always allow this', or None if we don't offer one.
 
     scope 'session' (the 'a' choice) may be tool-wide for file edits; scope 'project' (the 'p' choice, saved to
@@ -404,7 +465,7 @@ def suggest(name, args, scope="session"):
             return _suggest_path_rule(name, args)
         return name
     command = _target(name, args)
-    if not command or not is_simple(command) or len(split_command(command)) != 1:
+    if not command or not is_simple(command, shell) or len(split_command(command)) != 1:
         return None
     cmd = split_command(command)[0]                  # what allow rules are compared with: no leading `&`
     archive, rule = _suggest_archive(cmd)
@@ -503,18 +564,18 @@ def rule_warning(rule):
             f"A narrower rule is bash({prog} <script>*).")
 
 
-def rule_matches(rule, name, args, aliases=True):
+def rule_matches(rule, name, args, extended=True):
     """Does the rule `tool(pattern)` apply to this tool call? (Used for hook `if` conditions; for bash, any segment may match.)
-    With `aliases=False`, only the command as written counts: what a match must pass before a hook may approve."""
+    With `extended=False`, only the tool and command as written count: what a match must pass before a hook may approve."""
     p = parse_rule(rule)
-    if not p or not _restricts(p[0], name):
+    if not p or not (_restricts if extended else _tool_matches)(p[0], name):
         return False
     _tool, pat = p
     if pat is None:
         return True
     target = _target(name, args)
     if name == "bash":
-        return any(_match(pat, c) for c in _restrict_targets(target, aliases))
+        return any(_match(pat, c) for c in _restrict_targets(target, extended))
     return _match_tool(name, pat, target)
 
 
@@ -526,6 +587,7 @@ class PermissionManager:
 
     def __init__(self, root):
         self.root = root
+        self.shell = None             # the shell commands will run in (set by the agent); None = assume any
         self.session = {k: [] for k in _KINDS}
         self.turn_allow = []          # rules granted for one turn by a custom command's allowed-tools
         self.skill_allow = []         # rules granted for the rest of one turn by a loaded skill's allowed-tools
@@ -719,7 +781,7 @@ class PermissionManager:
         if any(p is None for p in pats):
             return True
         if tool == "bash":
-            if not target or not is_simple(target):
+            if not target or not is_simple(target, self.shell):
                 return False
             segs = split_command(target)
             return bool(segs) and all(any(_match(p, s) for p in pats) for s in segs)

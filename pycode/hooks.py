@@ -65,13 +65,14 @@ class Matcher:
             except re.error as e:
                 self.error = f"invalid regular expression ({e})"
 
-    def matches(self, tool):
+    def matches(self, tool, extended=True):
+        """`extended=False` leaves out the file-edit names that notebook_edit also answers to."""
         if self.everything:
             return True
         if self.error:
             return False
         names = {tool, CLAUDE_NAME.get(tool)} - {None}
-        if tool == "notebook_edit":          # a hook that guards file edits guards notebook edits too
+        if extended and tool == "notebook_edit":          # a hook that guards file edits guards notebook edits too
             names |= {"edit_file", "Edit", "write_file", "Write"}
         if self.names is not None:
             return any(_norm(n) in self.names for n in names)
@@ -297,9 +298,10 @@ class HookManager:
                     continue
                 if h.if_rule and not permissions.rule_matches(h.if_rule, tool, args or {}):
                     continue
-            # a condition met only through a normalised or bare `python`/`pip` spelling may block or ask, never approve
-            may_allow = not (event in TOOL_EVENTS and h.if_rule
-                             and not permissions.rule_matches(h.if_rule, tool, args or {}, aliases=False))
+            # A match made only through an extension (notebook_edit counting as a file edit, a bare `python`/`pip`
+            # spelling) may block or ask, never approve.
+            may_allow = event not in TOOL_EVENTS or (h.matcher.matches(tool, extended=False) and (
+                not h.if_rule or permissions.rule_matches(h.if_rule, tool, args or {}, extended=False)))
             outcome = run_command(ws.shell.spec, h.command, payload, h.timeout, ws.root, env)
             self._apply(event, h, outcome, res, may_allow)
             if res.blocked:

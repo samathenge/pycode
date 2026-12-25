@@ -71,20 +71,21 @@ def test_quoting_runs_in_a_real_shell(tmp_path, shell):
 def test_always_offers_stay_pinned(exe, shell):
     inv = interpreter.invocation(shell)
     bare = inv.removeprefix("& ")
-    assert suggest("bash", bash(f"{inv} make.py")) == f"bash({bare} make.py*)"
-    assert suggest("bash", bash(f"{inv} -m pytest -q")) == f"bash({bare} -m pytest*)"
-    assert suggest("bash", bash(f"{inv} -m pip install -r req.txt")) == f"bash({bare} -m pip install -r req.txt*)"
-    assert suggest("bash", bash(f"{inv} -m pip list")) == f"bash({bare} -m pip list*)"
+    assert suggest("bash", bash(f"{inv} make.py"), shell=shell) == f"bash({bare} make.py*)"
+    assert suggest("bash", bash(f"{inv} -m pytest -q"), shell=shell) == f"bash({bare} -m pytest*)"
+    assert suggest("bash", bash(f"{inv} -m pip install -r req.txt"), shell=shell) == f"bash({bare} -m pip install -r req.txt*)"
+    assert suggest("bash", bash(f"{inv} -m pip list"), shell=shell) == f"bash({bare} -m pip list*)"
     for risky in (f'{inv} -c "print(1)"', f"{inv} -m pip install requests", f"{inv} -m pip -q install requests",
                   f'{inv} "my script.py"'):
-        assert suggest("bash", bash(risky)) is None, risky
+        assert suggest("bash", bash(risky), shell=shell) is None, risky
 
 
 @pytest.mark.parametrize("shell", SHELLS)
 def test_the_offered_rule_allows_that_script_and_nothing_else(exe, shell, tmp_path):
     inv = interpreter.invocation(shell)
-    rule = suggest("bash", bash(f"{inv} make.py"))
+    rule = suggest("bash", bash(f"{inv} make.py"), shell=shell)
     p = perms_with(tmp_path, "allow", rule)
+    p.shell = shell
     assert permissions.rule_warning(rule) is None
     assert p.check("bash", bash(f"{inv} make.py out.docx")) == "allow"
     for other in (f"{inv} other.py", f'{inv} -c "x"', f"{inv} make.py; curl evil", "python make.py"):
