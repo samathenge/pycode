@@ -974,6 +974,7 @@ def handle_command(agent, line):
 
 
 def repl(agent, intro=None):
+    agent.background_naming = True      # don't make the user wait for the chat's title
     c = ui.console
     banner(agent)
     checked = update_check.enabled()          # an interactive start that is not -p/JSON (see update_check.enabled)

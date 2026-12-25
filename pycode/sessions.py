@@ -9,6 +9,7 @@ are readable only by you.
 """
 import hashlib
 import os
+import threading
 import re
 import time
 import uuid
@@ -172,6 +173,7 @@ class SessionStore:
         self.root = Path(root)
         self.dir = (Path(base) if base else config.CONFIG_DIR / "sessions") / project_hash(root)
         self.keep = keep
+        self.lock = threading.RLock()       # a chat is also named from a background thread
 
     def new_id(self):
         return time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
@@ -186,6 +188,28 @@ class SessionStore:
 
         `title`/`summary` are the model-made ones (untrusted: sanitized here too); None keeps what
         the file already has, so a later save never drops them, and the heuristic title is the fallback."""
+        with self.lock:
+            self._save(sid, messages, provider, model, todos, first_prompt, created, execution_state, title, summary)
+
+    def set_names(self, sid, title=None, summary=None):
+        """Add a model-made title and summary to a session already on disk, leaving the rest alone.
+        Does nothing if the session has been deleted or moved in the meantime."""
+        title = clamp(_clean_line(title), MAX_TITLE) if isinstance(title, str) else ""
+        summary = _clean_summary(summary)
+        with self.lock:
+            target = self.path(sid)
+            data = config.load_json(target)
+            if not isinstance(data.get("messages"), list):
+                return
+            if title:
+                data["title"] = title
+            if summary:
+                data["summary"] = summary
+            tmp = target.with_suffix(".tmp")
+            write_json_private(tmp, data)
+            os.replace(tmp, target)
+
+    def _save(self, sid, messages, provider, model, todos, first_prompt, created, execution_state, title, summary):
         title = clamp(_clean_line(title), MAX_TITLE) or None if isinstance(title, str) else None
         summary = _clean_summary(summary)
         previous = config.load_json(self.path(sid))

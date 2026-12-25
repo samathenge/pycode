@@ -3,6 +3,7 @@ import json
 import platform
 import re
 import sys
+import threading
 import time
 import uuid
 
@@ -40,6 +41,7 @@ PLAN_NOTE = ("[Plan mode is ON. You can only read and search; you cannot edit fi
              "Investigate, then call exit_plan_mode with a concrete step-by-step plan for the user to approve.]")
 
 NAME_TIMEOUT = 8           # seconds for the one title/summary call (it runs after the reply, never inside it)
+NAME_TIMEOUT_BACKGROUND = 60   # nobody is waiting for it in the interactive prompt
 NAME_PROMPT = ("Name this coding session. Reply with exactly two lines and nothing else:\n"
                "Title: <3-6 words>\n"
                "Summary: <one sentence about what was done, at most 120 characters>\n"
@@ -290,6 +292,8 @@ class Agent:
         self.execution_state = estate.new()        # objective, decisions, changed files, errors; survives compaction
         self._prev_turn_over = True               # the previous turn ended: the next prompt becomes the objective
         self.metrics = metrics.new()               # per-turn tokens, time and cost for /metrics
+        self.background_naming = False             # the REPL turns this on; -p must finish before exiting
+        self._naming_thread = None
         self.cache = promptcache.new()            # prompt-cache statistics (prefix fingerprint, reuse rate)
         self._last_usage = None                  # the usage object from the last model call; used for cache reporting
         self.cache_discount = None                # cached input price as a fraction of input price, or None (count at full price)
@@ -797,7 +801,33 @@ class Agent:
             ui.console.print(f"[dim]Could not save the session ({escape(type(e).__name__)}).[/]")
 
     def _name_session(self):
-        """One short model call to name a new session: (model title, summary), either may be None.
+        """Name the session now and return (title, summary), or None."""
+        request = self._name_request()
+        return self._ask_name(*request, NAME_TIMEOUT) if request else None
+
+    def _name_in_background(self):
+        """The same call on a daemon thread, so the prompt comes back at once. Quitting before it
+        finishes keeps the title made from the first prompt."""
+        request = self._name_request()       # read the conversation here, not on the thread
+        if not request:
+            return
+        store, sid = self.sessions, self.session_id
+
+        def work():
+            try:
+                names = self._ask_name(*request, NAME_TIMEOUT_BACKGROUND)
+                if names:
+                    store.set_names(sid, *names)
+            except Exception:
+                pass                         # naming is best effort: never print over the prompt
+
+        self._naming_thread = threading.Thread(target=work, daemon=True)
+        self._naming_thread.start()
+
+    def _name_request(self):
+        """What to send to name this session: (client, model, messages), or None to skip.
+
+        One short model call to name a new session: (model title, summary), either may be None.
 
         Runs once, after the first completed turn of a new session, only when it has no stored
         summary yet. Off with "chats_summary": false, --no-session or save_sessions: false. Never
@@ -817,13 +847,18 @@ class Agent:
                 return None
             msgs = [{"role": "system", "content": NAME_PROMPT},
                     {"role": "user", "content": "User: " + user[:1000] + "\n\nAssistant: " + reply[:1000]}]
-            client = self.client
+            return self.client, self.model, msgs
+        except Exception:
+            return None
+
+    def _ask_name(self, client, model, msgs, timeout):
+        try:
             if hasattr(client, "with_options"):
                 try:
-                    client = client.with_options(timeout=NAME_TIMEOUT, max_retries=0)   # short, and no retries
+                    client = client.with_options(timeout=timeout, max_retries=0)   # short, and no retries
                 except TypeError:
-                    client = client.with_options(timeout=NAME_TIMEOUT)
-            resp = client.chat.completions.create(model=self.model, messages=msgs)
+                    client = client.with_options(timeout=timeout)
+            resp = client.chat.completions.create(model=model, messages=msgs)
             text = (resp.choices[0].message.content or "") if resp.choices else ""
             title, summary = sessions.parse_title_summary(text)
             return (title, summary) if (title or summary) else None
@@ -879,7 +914,9 @@ class Agent:
             self._prev_turn_over = True
             self._record_metrics(user_text, time.monotonic() - started)
             self.save_session()
-            if self._new_session_turn:                     # name a new session once, after its first turn is saved
+            if self._new_session_turn and self.background_naming:
+                self._name_in_background()
+            elif self._new_session_turn:                   # name a new session once, after its first turn is saved
                 title, summary = self._name_session() or (None, None)
                 if title or summary:
                     self.save_session(title=title, summary=summary)

@@ -5,6 +5,9 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Fixed
+- The prompt no longer waits (up to 8 seconds) while a new chat is being named: that call now runs in the background, with longer to finish.
+
 ## [0.4.0b21]
 
 ### Security

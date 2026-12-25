@@ -615,3 +615,34 @@ def test_sessions_clear_never_hard_deletes_without_send2trash(sagent, store, mon
 def test_sessions_usage_on_bad_argument(sagent, capsys):
     repl.handle_command(sagent, "/sessions wipe")
     assert "Usage" in capsys.readouterr().out
+
+
+def test_background_naming_does_not_block_and_still_names(sagent, server, store):
+    import threading
+    release = threading.Event()
+    real = sagent._ask_name
+
+    def slow(*args):
+        release.wait(10)
+        return real(*args) and ("Named later", "A summary.")
+
+    sagent._ask_name = slow
+    sagent.background_naming = True
+    server.script = [{"text": "done"}, {"text": "Title: x\nSummary: y"}]
+    sagent.run_turn("fix the login bug")
+    assert sagent._naming_thread.is_alive()            # the turn returned without waiting
+    assert store.load(sagent.session_id)["title"] == "fix the login bug"
+    release.set()
+    sagent._naming_thread.join(10)
+    assert store.load(sagent.session_id)["title"] == "Named later"
+
+
+def test_set_names_keeps_the_conversation_and_ignores_deleted_sessions(store):
+    sid = store.new_id()
+    store.save(sid, [{"role": "user", "content": "hi"}], "custom", "m", [], "hi")
+    store.set_names(sid, "A title", "A summary.")
+    data = store.load(sid)
+    assert (data["title"], data["summary"], len(data["messages"])) == ("A title", "A summary.", 1)
+    store.path(sid).unlink()
+    store.set_names(sid, "Again")
+    assert not store.path(sid).exists()
