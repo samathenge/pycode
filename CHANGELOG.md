@@ -5,6 +5,20 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+## [0.4.0b21]
+
+### Security
+- **"Allow" rules now ask when a command could run something hidden inside it**, such as `git status (git push)` under `bash(git status*)`. This covers PowerShell, bash and cmd syntax; ordinary quoted text still works.
+- **Deny and ask rules now see hidden commands** (brackets, `$( )`, script blocks, control statements and similar). They are a guard rail, not a sandbox: strings handed to another program (`cmd /c "..."`, `bash -c "..."`) are not decoded.
+- Hooks: a hook matched to `notebook_edit` only as a file edit, or one with an `if` condition facing a command with hidden parts, can block or ask but not approve.
+
+### Added
+- Calmer terminal UI, part A: answer label, shortened narration, one row per tool call, `/last`, `ui_style`, `ui_accent`.
+- Calmer terminal UI, part B: green rules around the reply, turn summary, left-edged permission prompts, a rule and `›` at the input line, dim toolbar.
+- Bundled skills `pdf`, `images` and `archives` (the last with a checked extraction script).
+- `notebook_edit`: replace, insert and delete Jupyter notebook cells, with approval, preview and `/undo`. Cells are never run.
+- **Model-made session title and summary in the `/chats` and `/resume` picker.** After the first completed turn of a new saved session, one short non-streaming model call (8 s timeout, no retries) asks for two lines, `Title: ...` and `Summary: ...`. Both are parsed strictly, stripped of ANSI/control characters and clamped (title ~40, summary ~120 chars); only the first user message and the first assistant reply are sent (about 2,000 chars). Stored as `title` and `summary` in the session file; `SessionInfo.detail()` returns the summary and `pick()` prints it dimmed under the entry. Any failure keeps the heuristic title and stores no summary. Off with `"chats_summary": false`, `--no-session` or `"save_sessions": false`.
+
 ### Changed
 - File scripts run with pycode's own Python, so they work under pipx, uv tool and unactivated venvs. Deny and ask rules for `python`/`pip` cover that path too.
 - "Always allow" no longer offers `bash(&*)` for PowerShell `&` commands.
@@ -12,21 +26,10 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 - **File support is in the normal install.** `pypdf`, `python-docx`, `openpyxl`, `python-pptx`, `Pillow` and `reportlab` are now ordinary dependencies. The `pdf`, `office`, `images` and `all` extras remain as names. A missing library is now reported as a broken or partial install, with a repair command.
 - Python 3.15 is listed as supported and tested in CI.
 
-### Added
-- Bundled skills `pdf`, `images` and `archives` (the last with a checked extraction script).
-- `notebook_edit`: replace, insert and delete Jupyter notebook cells, with approval, preview and `/undo`. Cells are never run.
-- **Model-made session title and summary in the `/chats` and `/resume` picker.** After the first completed turn of a new saved session, one short non-streaming model call (8 s timeout, no retries) asks for two lines, `Title: ...` and `Summary: ...`. Both are parsed strictly, stripped of ANSI/control characters and clamped (title ~40, summary ~120 chars); only the first user message and the first assistant reply are sent (about 2,000 chars). Stored as `title` and `summary` in the session file; `SessionInfo.detail()` returns the summary and `pick()` prints it dimmed under the entry. Any failure keeps the heuristic title and stores no summary. Off with `"chats_summary": false`, `--no-session` or `"save_sessions": false`.
-
 ### Fixed
 - `make_title` no longer drops the last word when the 40-character cut lands exactly at a word boundary (the cut only backtracks when it lands mid-word). `"confirm for when the channel Nickelodeon"` keeps `Nickelodeon`.
 - `--check-update` and `/update` said "Could not check for updates" when pycode was already the newest version: a successful check that finds nothing newer now returns the installed version, so only a failed fetch is reported as "could not check".
 - The update check no longer fails on slow connections: it reads PyPI's Simple JSON page (a few KB instead of the 86 KB project JSON), the quiet startup check gets 8 seconds, `--check-update` and `/update` get 15, and a failed manual check says why (`Could not check for updates (timed out).`).
-
-## [0.4.0b21]
-
-### Added
-- Calmer terminal UI, part A: answer label, shortened narration, one row per tool call, `/last`, `ui_style`, `ui_accent`.
-- Calmer terminal UI, part B: green rules around the reply, turn summary, left-edged permission prompts, a rule and `›` at the input line, dim toolbar.
 
 ## [0.4.0b20]
 
