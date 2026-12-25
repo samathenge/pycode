@@ -292,16 +292,19 @@ class HookManager:
         payload = json.dumps(self._payload(event, extra or {}), default=str).encode("utf-8")
         ws = self.agent.ws
         env = dict(ws.shell._env(), PYCODE_PROJECT_DIR=str(ws.root), CLAUDE_PROJECT_DIR=str(ws.root), PYCODE_HOOK_EVENT=event)
+        shell = getattr(ws.shell.spec, "name", None)          # None: read the command as strictly as any shell would
         for h in todo:
             if event in TOOL_EVENTS:
                 if not h.matcher.matches(tool):
                     continue
-                if h.if_rule and not permissions.rule_matches(h.if_rule, tool, args or {}):
+                if h.if_rule and not permissions.rule_matches(h.if_rule, tool, args or {}, shell=shell):
                     continue
             # A match made only through an extension (notebook_edit counting as a file edit, a bare `python`/`pip`
-            # spelling) may block or ask, never approve.
+            # spelling, a hidden command) may block or ask, never approve. Nor may a hook with a condition approve a
+            # command that could run something hidden: the condition doesn't vouch for that part.
             may_allow = event not in TOOL_EVENTS or (h.matcher.matches(tool, extended=False) and (
-                not h.if_rule or permissions.rule_matches(h.if_rule, tool, args or {}, extended=False)))
+                not h.if_rule or (permissions.rule_matches(h.if_rule, tool, args or {}, extended=False) and not (
+                    tool == "bash" and permissions.could_hide(str((args or {}).get("command", "")), shell)))))
             outcome = run_command(ws.shell.spec, h.command, payload, h.timeout, ws.root, env)
             self._apply(event, h, outcome, res, may_allow)
             if res.blocked:

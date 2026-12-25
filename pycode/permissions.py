@@ -11,7 +11,7 @@ import fnmatch
 import json
 import re
 
-from . import config, interpreter, settings, web
+from . import config, interpreter, nested, settings, web
 
 ALIASES = {"bash": "bash", "shell": "bash", "edit": "edit_file", "write": "write_file", "read": "read_file",
            "delete": "delete_file", "edit_file": "edit_file", "write_file": "write_file",
@@ -187,12 +187,21 @@ def _normalised(segment):
     return head + re.sub(r"[ \t]+", " ", rest)
 
 
-def _restrict_targets(command, aliases=True):
-    """What a deny or ask rule (or a hook condition) is compared with: the command and its segments and, if `aliases`,
-    their normalised spellings and the bare `python`/`pip` spelling of any that runs pycode's own interpreter."""
+def could_hide(command, shell=None):
+    """Could `command` run something that its segments don't show? Then a hook condition must not approve it. (Unlike
+    is_simple, a plain redirect such as `> log.txt` does not count.)"""
+    shells = [{"sh": "bash"}.get(shell, shell)] if shell else list(_QUOTES)
+    return bool(re.search(r"\$\(|`|\n|\r", command)) or any(_nests(command, s) for s in shells)
+
+
+def _restrict_targets(command, extended=True, shell=None):
+    """What a deny or ask rule (or a hook condition) is compared with: the command and its segments and, if `extended`,
+    every command `shell` would run from inside it (see nested.py), then the normalised spellings of all of these and the
+    bare `python`/`pip` spelling of any that runs pycode's own interpreter."""
     base = [command] + split_command(command)
-    if not aliases:
+    if not extended:
         return base
+    base = list(dict.fromkeys(base + nested.commands(command, shell)))
     base += [_normalised(c) for c in base]
     return base + [a for c in base for a in interpreter.aliases(c)]
 
@@ -564,9 +573,10 @@ def rule_warning(rule):
             f"A narrower rule is bash({prog} <script>*).")
 
 
-def rule_matches(rule, name, args, extended=True):
-    """Does the rule `tool(pattern)` apply to this tool call? (Used for hook `if` conditions; for bash, any segment may match.)
-    With `extended=False`, only the tool and command as written count: what a match must pass before a hook may approve."""
+def rule_matches(rule, name, args, extended=True, shell=None):
+    """Does the rule `tool(pattern)` apply to this tool call? (Used for hook `if` conditions; for bash, any segment or
+    hidden command may match.) With `extended=False`, only the tool and command as written count: what a match must pass
+    before a hook may approve."""
     p = parse_rule(rule)
     if not p or not (_restricts if extended else _tool_matches)(p[0], name):
         return False
@@ -575,7 +585,7 @@ def rule_matches(rule, name, args, extended=True):
         return True
     target = _target(name, args)
     if name == "bash":
-        return any(_match(pat, c) for c in _restrict_targets(target, extended))
+        return any(_match(pat, c) for c in _restrict_targets(target, extended, shell))
     return _match_tool(name, pat, target)
 
 
@@ -765,7 +775,7 @@ class PermissionManager:
             if pat is None:
                 return True
             if tool == "bash":
-                if any(_match(pat, c) or (pat.endswith("*") is False and pat in c) for c in _restrict_targets(target)):
+                if any(_match(pat, c) or (pat.endswith("*") is False and pat in c) for c in _restrict_targets(target, shell=self.shell)):
                     return True
             elif _match_tool(tool, pat, target):
                 return True
