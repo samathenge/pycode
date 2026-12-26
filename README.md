@@ -156,6 +156,7 @@ See "Using a provider that isn't in the list" above for the interactive route.
 | `pypdf` | reading `.pdf` files (text only, no OCR) |
 | `reportlab` | creating `.pdf` files from a script |
 | `python-docx`, `openpyxl`, `python-pptx` | reading and creating `.docx`, `.xlsx`, `.pptx` files |
+| `xlrd` | reading old `.xls` files |
 | `Pillow` | shrinking images over 5 MB so they can be attached |
 
 The older extras still work and add nothing new, so `pycode-terminal-agent[pdf]`, `pycode-terminal-agent[office]`, `pycode-terminal-agent[images]` and `pycode-terminal-agent[all]` in old instructions are fine.
@@ -335,9 +336,13 @@ Without the flag, pycode prints "this model is not marked as vision-capable; use
 |---|---|
 | `.pdf` (text only, no OCR) | `pypdf` |
 | `.docx`, `.xlsx`, `.pptx` | `python-docx`, `openpyxl`, `python-pptx` |
+| `.xls` | `xlrd` |
+| `.doc`, `.ppt` | LibreOffice, if you have installed it, then `python-docx` / `python-pptx` |
 | `.ipynb` notebooks | built in |
 
-All of these come with a normal install (see "Bundled skills and extras").
+All of these except LibreOffice come with a normal install (see "Bundled skills and extras"). pycode never downloads or installs
+LibreOffice and never automates Microsoft Office; without LibreOffice, save a `.doc` or `.ppt` in the new format. It runs headless on a
+temporary copy, with a temporary profile that disables macros, and is stopped after 60 seconds. The old formats are read-only.
 
 PDFs show `--- page N ---` markers and the page count; ask for a range with `read_file`'s `pages` argument (`"1-5"`, at most 20 pages per
 call; `pages` also selects notebook cells and slides). Notebooks list each cell with its index, type and execution count, cut long outputs

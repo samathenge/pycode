@@ -32,7 +32,7 @@ classifiers = [
 ]
 dependencies = ["openai>=1.40", "rich>=13.0", "send2trash>=1.8", "httpx>=0.24", "prompt_toolkit>=3.0", "packaging>=21",
     # files: imported only when a file is actually read, shrunk or made
-    "pypdf>=4.0", "python-docx>=1.0", "openpyxl>=3.1", "python-pptx>=1.0", "Pillow>=10", "reportlab>=4.0"]
+    "pypdf>=4.0", "python-docx>=1.0", "openpyxl>=3.1", "python-pptx>=1.0", "Pillow>=10", "reportlab>=4.0", "xlrd>=2.0.1,<2.1"]
 
 [project.urls]
 Homepage = "https://github.com/samathenge/pycode"

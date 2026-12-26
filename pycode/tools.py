@@ -29,7 +29,7 @@ def t_read_file(ws, path, offset=1, limit=2000, pages=None):
     if not p.is_file():
         raise ToolError(f"Not a file: {path}")
     if richfiles.is_rich(p):
-        r = richfiles.read_rich(p, pages)
+        r = richfiles.read_rich(p, pages, root=ws.root)
         if richfiles.kind_of(p) == "ipynb":
             ws.mark_known(p)          # notebook_edit needs the model to have read it
         return richfiles.label(path, r.summary) + "\n" + r.text
@@ -287,7 +287,7 @@ def _fn(name, desc, props, required):
 S = {"type": "string"}
 TOOLS = {
     "read_file": (t_read_file, _fn("read_file", "Read a text file with line numbers. You must read a file before editing or overwriting it. "
-                  "Also reads PDF, Jupyter notebook (.ipynb), Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files as extracted text (read-only; "
+                  "Also reads PDF, Jupyter notebook (.ipynb), Word (.docx/.doc), Excel (.xlsx/.xls) and PowerPoint (.pptx/.ppt) files as extracted text (read-only; "
                   "edit_file/write_file cannot change them; use notebook_edit for notebook cells). For an image it only describes the file.",
                   {"path": S, "offset": {"type": "integer", "description": "1-based start line"},
                    "limit": {"type": "integer", "description": "max lines (default 2000)"},

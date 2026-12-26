@@ -102,7 +102,7 @@ def expand_ex(ws, text, vision=False):
             continue
         if not p.is_dir() and richfiles.is_rich(p):
             try:
-                r = richfiles.read_rich(p)
+                r = richfiles.read_rich(p, root=ws.root)
             except ToolError as e:
                 warnings.append(f"@{used}: {e}; not included.")
                 continue

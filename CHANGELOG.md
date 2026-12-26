@@ -5,6 +5,9 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Added
+- `read_file` and `@file` read old `.xls`, `.doc` and `.ppt` files (read-only). `.xls` uses the new dependency `xlrd`; `.doc` and `.ppt` need LibreOffice to be installed already.
+
 ### Fixed
 - The prompt no longer waits (up to 8 seconds) while a new chat is being named: that call now runs in the background, with longer to finish.
 

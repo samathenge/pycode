@@ -2,14 +2,17 @@
 
 Nothing here executes anything from a document: notebooks are parsed as JSON and never run, Office files are
 opened by libraries that do not run macros (.docm is refused; .xlsm is read as data only), PDFs are only
-text-extracted (no OCR). Parsing happens in a worker thread with a wall-clock timeout, after a size check.
+text-extracted (no OCR). Old .doc and .ppt files are converted first, with macros disabled (see oldoffice.py). Parsing happens in a worker thread with a wall-clock timeout, after a size check.
 """
 import json
+import re
 import threading
 import zipfile
 from collections import namedtuple
+from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import oldoffice, xlsguard
 from .errors import ToolError, repair_hint
 
 MAX_FILE_BYTES = 25 * 1024 * 1024        # refuse to parse anything bigger
@@ -27,9 +30,11 @@ CELL_CHARS = 100
 
 Rich = namedtuple("Rich", "text summary")     # text: the body for the model; summary: e.g. "PDF, 12 pages"
 
-KINDS = {".pdf": "pdf", ".ipynb": "ipynb", ".docx": "docx", ".docm": "docx", ".xlsx": "xlsx", ".xlsm": "xlsx", ".pptx": "pptx"}
-LIBRARY = {"pdf": ("pypdf", "pypdf"), "docx": ("docx", "python-docx"), "xlsx": ("openpyxl", "openpyxl"), "pptx": ("pptx", "python-pptx")}
-PAGES_KINDS = ("pdf", "ipynb", "pptx")
+KINDS = {".pdf": "pdf", ".ipynb": "ipynb", ".docx": "docx", ".docm": "docx", ".xlsx": "xlsx", ".xlsm": "xlsx", ".pptx": "pptx",
+         ".xls": "xls", ".doc": "doc", ".ppt": "ppt"}
+LIBRARY = {"pdf": ("pypdf", "pypdf"), "docx": ("docx", "python-docx"), "xlsx": ("openpyxl", "openpyxl"), "pptx": ("pptx", "python-pptx"),
+           "xls": ("xlrd", "xlrd"), "doc": ("docx", "python-docx"), "ppt": ("pptx", "python-pptx")}
+PAGES_KINDS = ("pdf", "ipynb", "pptx", "ppt")
 
 
 def kind_of(path):
@@ -49,6 +54,9 @@ def refuse_edit(path):
     if k == "ipynb":
         raise ToolError(f"{Path(path).name} ({ext}) can't be edited or written as text. Read it with read_file, then change its cells "
                         f"with notebook_edit.")
+    if k in oldoffice.NEW_EXT:
+        raise ToolError(f"{Path(path).name} ({ext}) can't be edited or written: old Office formats are read-only here. "
+                        f"Create a .{oldoffice.NEW_EXT[k]} file instead (reading this one with read_file is fine).")
     how = {"pdf": "a PDF library",
            "docx": "python-docx", "xlsx": "openpyxl", "pptx": "python-pptx"}[k]
     raise ToolError(f"{Path(path).name} ({ext}) can't be edited or written as text. Write a short Python script that uses {how} "
@@ -284,42 +292,120 @@ def _read_docx(path, pages):
     return Rich(body or "[document has no text]", f"Word document, {len(chunks)} text blocks")
 
 
-def _read_xlsx(path, pages):
-    mod = _import("xlsx")
-    _check_zip(path, "xlsx")
-    wb = mod.load_workbook(str(path), read_only=True, data_only=True)      # keep_vba stays False: macros are never loaded
-    try:
-        names = list(wb.sheetnames)
-        chunks = [f"Sheets ({len(names)}): " + ", ".join(names)]
-        for name in names[:MAX_XLSX_SHEETS]:
-            sheet = wb[name]
-            rows = []
-            more_rows = False
-            widest = 0
-            for r, row in enumerate(sheet.iter_rows(min_row=1, max_row=MAX_XLSX_ROWS + 1, values_only=True), 1):
-                if r > MAX_XLSX_ROWS:
-                    more_rows = True
-                    break
-                widest = max(widest, len(row))
-                cells = [_clip_cell(v) for v in row[:MAX_XLSX_COLS]]
-                if any(cells):
-                    rows.append(f"{r}: " + " | ".join(cells))
-            head = f"--- sheet: {name} ---"
-            notes = []
-            if more_rows:
-                notes.append(f"only the first {MAX_XLSX_ROWS} rows are shown")
-            if widest > MAX_XLSX_COLS:
-                notes.append(f"only the first {MAX_XLSX_COLS} columns are shown")
-            chunks.append(head + "\n" + ("\n".join(rows) if rows else "[no data]") + (f"\n[{'; '.join(notes)}]" if notes else ""))
-        if len(names) > MAX_XLSX_SHEETS:
-            chunks.append(f"[{len(names) - MAX_XLSX_SHEETS} more sheets not shown]")
-    finally:
-        wb.close()
+def _sheet_chunk(name, numbered_rows, more_rows, widest):
+    rows = []
+    for r, row in numbered_rows:
+        cells = [_clip_cell(v) for v in row[:MAX_XLSX_COLS]]
+        if any(cells):
+            rows.append(f"{r}: " + " | ".join(cells))
+    notes = []
+    if more_rows:
+        notes.append(f"only the first {MAX_XLSX_ROWS} rows are shown")
+    if widest > MAX_XLSX_COLS:
+        notes.append(f"only the first {MAX_XLSX_COLS} columns are shown")
+    return (f"--- sheet: {name} ---\n" + ("\n".join(rows) if rows else "[no data]")
+            + (f"\n[{'; '.join(notes)}]" if notes else ""))
+
+
+def _workbook(names, sheet_chunk):
+    chunks = [f"Sheets ({len(names)}): " + ", ".join(names)]
+    chunks += [sheet_chunk(name) for name in names[:MAX_XLSX_SHEETS]]
+    if len(names) > MAX_XLSX_SHEETS:
+        chunks.append(f"[{len(names) - MAX_XLSX_SHEETS} more sheets not shown]")
     body, shown = _fit(chunks, MAX_CHARS, clip_partial=True)
     if shown < len(chunks) or "...[clipped]" in body:
         body += "\n[output limit reached; some sheets/rows not shown]"
     return Rich("Cell values are cached results (formulas are not recalculated); row numbers are spreadsheet rows.\n" + body,
                 f"Excel workbook, {len(names)} sheets")
+
+
+def _read_xlsx(path, pages):
+    mod = _import("xlsx")
+    _check_zip(path, "xlsx")
+    wb = mod.load_workbook(str(path), read_only=True, data_only=True)      # keep_vba stays False: macros are never loaded
+    try:
+        def chunk(name):
+            rows = []
+            more_rows = False
+            widest = 0
+            for r, row in enumerate(wb[name].iter_rows(min_row=1, max_row=MAX_XLSX_ROWS + 1, values_only=True), 1):
+                if r > MAX_XLSX_ROWS:
+                    more_rows = True
+                    break
+                widest = max(widest, len(row))
+                rows.append((r, row))
+            return _sheet_chunk(name, rows, more_rows, widest)
+
+        return _workbook(list(wb.sheetnames), chunk)
+    finally:
+        wb.close()
+
+
+def _xls_date(mod, value, datemode):
+    """An .xls date serial as a date, time or datetime, shown the way openpyxl values are."""
+    if value < 0:
+        return int(value) if value.is_integer() else value      # Excel shows ####: there is no such date
+    try:
+        if value < 1:
+            return mod.xldate_as_datetime(value, 0).time()
+        if datemode == 0 and 1 <= value < 60:      # before Excel's imaginary 29 Feb 1900; xlrd calls these ambiguous
+            return datetime(1899, 12, 31) + timedelta(days=value)
+        return mod.xldate_as_datetime(value, datemode)
+    except (ValueError, OverflowError):
+        return value                               # not a possible date: show the number
+
+
+def _xls_value(mod, wb, cell):
+    if cell.ctype == mod.XL_CELL_DATE:
+        fmt = wb.format_map.get(wb.xf_list[cell.xf_index].format_key) if cell.xf_index is not None else None
+        if fmt and re.search(r"\[(h+|m+|s+)\]", fmt.format_str, re.IGNORECASE):     # [h]:mm is a duration, not a date
+            return timedelta(seconds=round(cell.value * 86400))
+        return _xls_date(mod, cell.value, wb.datemode)
+    if cell.ctype == mod.XL_CELL_BOOLEAN:
+        return bool(cell.value)
+    if cell.ctype == mod.XL_CELL_ERROR:
+        return mod.error_text_from_code.get(cell.value, "#ERR")
+    if cell.ctype == mod.XL_CELL_NUMBER and cell.value.is_integer() and abs(cell.value) < 1e15:
+        return int(cell.value)
+    return cell.value
+
+
+class _Discard:
+    """Where xlrd's warnings go: a file of bad records can produce a great many of them."""
+    def write(self, text):
+        return len(text)
+
+
+def _read_xls(path, pages):
+    mod = _import("xls")
+    data = oldoffice.check_content(path, "xls")
+    try:
+        xlsguard.check_chains(data)          # before xlrd: a runaway parser thread can't be stopped
+    except xlsguard.Damaged:
+        raise ToolError(f"Could not read {Path(path).name}; it is corrupt or incomplete.")
+    xlsguard.harden(mod, MAX_XLSX_ROWS, MAX_XLSX_COLS)
+    try:      # bytes, not a filename: no memory map left open on the file. logfile: xlrd otherwise prints warnings
+        wb = mod.open_workbook(file_contents=data, on_demand=True, logfile=_Discard(),
+                               formatting_info=True,      # needed to tell durations from dates
+                               ragged_rows=True)
+    except mod.XLRDError as e:
+        if "encrypted" in str(e).lower():
+            raise ToolError(f"{Path(path).name} is password-protected (encrypted); it can't be read.")
+        raise
+    try:
+        def chunk(name):
+            sheet = wb.sheet_by_name(name)
+            kept = getattr(sheet, "kept", {})          # see xlsguard: there is no full grid
+            width = min(sheet.ncols, MAX_XLSX_COLS)
+            rows = [(r + 1, [_xls_value(mod, wb, mod.sheet.Cell(*kept[r, c])) if (r, c) in kept else "" for c in range(width)])
+                    for r in range(min(sheet.nrows, MAX_XLSX_ROWS))]
+            out = _sheet_chunk(name, rows, sheet.nrows > MAX_XLSX_ROWS, sheet.ncols)
+            wb.unload_sheet(name)                      # ten loaded sheets would add up
+            return out
+
+        return _workbook(wb.sheet_names(), chunk)
+    finally:
+        wb.release_resources()
 
 
 def _pptx_shape_texts(shapes, depth=0):
@@ -369,11 +455,14 @@ def _read_pptx(path, pages):
     return Rich(body, f"PowerPoint, {total} slides")
 
 
-_READERS = {"pdf": _read_pdf, "ipynb": _read_ipynb, "docx": _read_docx, "xlsx": _read_xlsx, "pptx": _read_pptx}
+_READERS = {"pdf": _read_pdf, "ipynb": _read_ipynb, "docx": _read_docx, "xlsx": _read_xlsx, "pptx": _read_pptx,
+            "xls": _read_xls}
+_CONVERTED = {"doc": "docx", "ppt": "pptx"}      # read by these after LibreOffice has converted them
 
 
-def read_rich(path, pages=None):
-    """Extract text from a supported rich file. Returns Rich(text, summary). Raises ToolError (never a traceback)."""
+def read_rich(path, pages=None, root=None):
+    """Extract text from a supported rich file. Returns Rich(text, summary). Raises ToolError (never a traceback).
+    `root` is the project folder: a LibreOffice found inside it is never run."""
     path = Path(path)
     kind = kind_of(path)
     if kind is None:
@@ -388,7 +477,15 @@ def read_rich(path, pages=None):
         raise ToolError(f"Could not read {path.name} ({type(e).__name__}).")
     if size > MAX_FILE_BYTES:
         raise ToolError(f"{path.name} is {size / 1_000_000:.0f} MB, over the {MAX_FILE_BYTES // (1024 * 1024)} MB limit for document files; not parsed.")
-    return _run_with_timeout(_READERS[kind], path, pages if pages not in ("", None) else None)
+    pages = pages if pages not in ("", None) else None
+    if kind not in _CONVERTED:
+        return _run_with_timeout(_READERS[kind], path, pages)
+    # LibreOffice has its own timeout and runs on this thread, so that Ctrl-C reaches it and it is always cleaned up
+    reader = _READERS[_CONVERTED[kind]]
+    try:
+        return oldoffice.convert(path, kind, lambda new: _run_with_timeout(reader, new, pages), root)
+    except OSError as e:          # temporary folder not writable, disk full, ...
+        raise ToolError(f"Could not convert {path.name} ({type(e).__name__}).")
 
 
 def label(name, summary):
