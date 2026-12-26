@@ -5,6 +5,8 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+## [0.4.0b22]
+
 ### Added
 - `read_file` and `@file` read old `.xls`, `.doc` and `.ppt` files (read-only). `.xls` uses the new dependency `xlrd`; `.doc` and `.ppt` need LibreOffice to be installed already.
 
