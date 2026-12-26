@@ -44,16 +44,17 @@ def test_vision_off_warns_once_and_sends_no_image(ws):
     put(ws, "a.png", png_bytes())
     put(ws, "b.png", png_bytes())
     text, warns, imgs = mentions.expand_ex(ws, "look @a.png and @b.png", vision=False)
-    assert imgs == [] and len(warns) == 1 and "not marked as vision-capable; use /vision on" in warns[0]
+    assert imgs == [] and len(warns) == 1 and "image sending is off (/vision)" in warns[0]
     assert "base64" not in text
 
 
 def test_agent_vision_off_default_sends_plain_string(agent, server, ws, capsys):
     put(ws, "a.png", png_bytes())
-    assert agent.vision is False
+    assert agent.vision == "auto"                # the default now sends images
+    agent.vision = "off"
     agent.run_turn("what is @a.png")
     assert isinstance(last_user(server)["content"], str)
-    assert "use /vision on" in capsys.readouterr().out
+    assert "(/vision)" in capsys.readouterr().out
 
 
 def test_agent_vision_on_sends_image_part(agent, server, ws):
@@ -131,7 +132,7 @@ def test_plain_expand_still_two_tuple(ws):
 def test_read_file_image_describes_without_bytes(ws):
     put(ws, "a.png", png_bytes(5, 4))
     out = tools.t_read_file(ws, "a.png")
-    assert "PNG image, 5x4 pixels" in out and "@a.png" in out and "/vision on" in out and "\x89" not in out
+    assert "PNG image, 5x4 pixels" in out and "@a.png" in out and "/vision" in out and "\x89" not in out
     put(ws, "g.gif", gif_bytes())
     assert "GIF image, 3x2 pixels" in tools.t_read_file(ws, "g.gif")
     put(ws, "bad.png", b"text")
@@ -150,7 +151,7 @@ def test_session_round_trip_has_placeholder_no_base64(agent, server, ws, store):
     assert "base64" not in raw and "data:image" not in raw
     saved = json.loads(raw)["messages"][0]["content"]
     assert isinstance(saved, str) and "[image: shot.png, 1 KB]" in saved
-    assert any(isinstance(m["content"], list) for m in agent.messages if m["role"] == "user")   # live copy keeps the bytes
+    assert any(m.get("_images") for m in agent.messages if m["role"] == "user")   # live copy keeps the bytes
 
     fresh = type(agent)("custom", "fake", agent.base_url, "k", ws, agent.perms, mode="auto")
     fresh.sessions = store
@@ -207,22 +208,27 @@ def test_truncate_fallback_handles_list_content():
 # -- /vision --------------------------------------------------------------------------
 def test_vision_command(agent, capsys):
     repl.handle_command(agent, "/vision")
-    assert "off" in capsys.readouterr().out
+    assert "Vision: auto" in capsys.readouterr().out
     repl.handle_command(agent, "/vision on")
-    assert agent.vision is True and "on" in capsys.readouterr().out
+    assert agent.vision == "on" and "Vision: on" in capsys.readouterr().out
     repl.handle_command(agent, "/vision off")
-    assert agent.vision is False
+    assert agent.vision == "off"
+    repl.handle_command(agent, "/vision auto")
+    assert agent.vision == "auto"
     repl.handle_command(agent, "/vision maybe")
-    assert "Usage: /vision on|off" in capsys.readouterr().out
+    assert "Usage: /vision on|off|auto" in capsys.readouterr().out
 
 
 def test_provider_config_flag_sets_vision(agent, monkeypatch):
     from pycode import config
     config.write_config({"providers": {"openai": {"vision": True}}})
     repl.switch_provider(agent, "openai", "http://x/v1", "k", "m")
-    assert agent.vision is True
+    assert agent.vision == "on"
     repl.switch_provider(agent, "groq", "http://x/v1", "k", "m")
-    assert agent.vision is False
+    assert agent.vision == "auto"
+    config.write_config({"providers": {"groq": {"vision": False}}})
+    repl.switch_provider(agent, "groq", "http://x/v1", "k", "m")
+    assert agent.vision == "off"
 
 
 def test_help_lists_vision(agent, capsys):

@@ -1,16 +1,24 @@
 """Error descriptions and the /test provider check."""
+import re
+
 from . import tools as T
 from . import ui
 
 
+def redact(text):
+    """Without image data: some servers quote the request back in their error."""
+    text = re.sub(r"(data:image/[\w.+-]+;base64,)[A-Za-z0-9+/=\\]+", r"\1<omitted>", text)
+    return re.sub(r"[A-Za-z0-9+/\\]{500,}={0,2}", "<long data omitted>", text)
+
+
 def describe_error(e):
     """Error text plus whatever the server actually said."""
-    msg = f"{type(e).__name__}: {e}"
+    msg = redact(f"{type(e).__name__}: {e}")
     resp = getattr(e, "response", None)
     if resp is not None:
         body = None
         try:
-            body = (resp.text or "").strip()
+            body = redact((resp.text or "").strip())
         except Exception:
             pass
         if body and body not in msg:

@@ -153,7 +153,8 @@ See "Using a provider that isn't in the list" above for the interactive route.
 
 | Library | Used for |
 |---|---|
-| `pypdf` | reading `.pdf` files (text only, no OCR) |
+| `pypdf` | reading the text of `.pdf` files (no OCR) |
+| `pypdfium2` | drawing PDF pages that have no text, so a model that views images can read them |
 | `reportlab` | creating `.pdf` files from a script |
 | `python-docx`, `openpyxl`, `python-pptx` | reading and creating `.docx`, `.xlsx`, `.pptx` files |
 | `xlrd` | reading old `.xls` files |
@@ -312,21 +313,36 @@ Write `@src/app.py` (or `@"my folder/a file.txt"` for spaces) in a prompt and py
 
 ### Images and `/vision`
 
-`@photo.png` (or `@"my folder/shot.png"`) attaches an image to your prompt, but only when the model is marked vision-capable.
-Turn that on for the session with `/vision on` (`/vision off` to stop, `/vision` alone shows the state), or permanently for a
-provider in `~/.pycode/config.json`:
+pycode sends images to the model without you turning anything on. That covers `@photo.png` (or `@"my folder/shot.png"`),
+`read_file` on an image file, and the pages of a PDF that have no text, such as scans (each labelled with its page number).
+
+**Images leave your computer.** They go to your model provider, like the rest of the conversation. The model can call
+`read_file` by itself, so a picture or a scanned page in the project can be sent without you naming it. Your permission
+rules still apply (`/deny read_file` blocks it), and `/vision off` stops all image sending.
+
+| `/vision` | What happens |
+|---|---|
+| `auto` (default) | Images are sent. If the provider says the model can't view them, pycode retries once without them, tells you and the model, and stops sending them to that provider and model until you quit. |
+| `on` | Images are always sent. A refused request is still retried without them, but nothing is remembered. |
+| `off` | Nothing is sent. |
+
+To set it for a provider, in `~/.pycode/config.json` (`true`, `false` or `"auto"`):
 
 ```json
-{ "providers": { "openai": { "vision": true } } }
+{ "providers": { "openai": { "vision": false } } }
 ```
 
-Without the flag, pycode prints "this model is not marked as vision-capable; use /vision on" and sends the prompt without the image.
+**pycode can't always tell.** Some text-only models ignore images instead of refusing them. pycode labels every image and
+tells the model to say when it can't see one and never to guess, but a model may not obey. If an answer about a picture
+looks invented, check it, and switch to a model that can view images.
 
-- PNG, JPEG, GIF and WebP; the file's first bytes are checked, not just its name. At most 3 images per prompt (extras are dropped with a note).
+- PNG, JPEG, GIF and WebP; the file's first bytes are checked, not just its name. At most 3 image files per prompt.
 - Each image must be 5 MB or less. A bigger one is shrunk automatically; if it still cannot be made small enough, it is refused.
+- At most 5 PDF page images per `read_file` call or `@file`. The reply names the pages left, and the model asks for them with `pages`.
+- The conversation keeps the newest 5 images, and they are sent again with each request (which costs tokens). Older ones are dropped with a note; the model can read them again.
+- A damaged, oversized or surplus image that the provider refuses is removed, so the chat stays usable. An unexplained refusal of a request with images is retried once without them.
 - Paths must be inside the project unless you started pycode with `--allow-outside`.
-- Saved sessions keep a placeholder such as `[image: shot.png, 123 KB]`, never the image data. A resumed session does not re-send images.
-- When the model calls `read_file` on an image it only gets a short description (type, size, dimensions); it never receives the bytes.
+- Saved sessions, `/log` and `--debug` never hold image data. A resumed session does not re-send images.
 
 ### PDF, notebooks and Office files
 
@@ -334,7 +350,7 @@ Without the flag, pycode prints "this model is not marked as vision-capable; use
 
 | Type | Read with |
 |---|---|
-| `.pdf` (text only, no OCR) | `pypdf` |
+| `.pdf` (text; pages without text are sent as images; no OCR) | `pypdf`, `pypdfium2` |
 | `.docx`, `.xlsx`, `.pptx` | `python-docx`, `openpyxl`, `python-pptx` |
 | `.xls` | `xlrd` |
 | `.doc`, `.ppt` | LibreOffice, if you have installed it, then `python-docx` / `python-pptx` |
@@ -352,6 +368,10 @@ read as data only; macros are never run.
 
 Safety limits: files over 25 MB are not parsed, output is capped at about 20,000 characters, parsing has a 30 second timeout, and a
 corrupt or password-protected file gives a short error. The extracted text is labelled as file content, never as instructions.
+
+PDF pages are drawn in a separate process that is stopped after 30 seconds, with a cap on the pixel size of each page and
+a memory limit on Linux and Windows (macOS may not enforce one). No script in the PDF is run and no link is followed. No
+page images are written to disk. A password-protected or damaged file gives a short message.
 
 ### Memory files: `PYCODE.md`
 

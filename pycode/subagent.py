@@ -21,6 +21,7 @@ from . import memory, permissions, settings, ui
 from . import skills as skills_mod
 from . import tools as T
 from .agent import Agent
+from .diagnostics import redact
 
 RESULT_CAP = 8000
 WRAP_UP = ("You have used your step budget. Reply now with your final report, using what you have found so far. "
@@ -67,6 +68,14 @@ class SubAgent(Agent):
     @property
     def mode(self):
         return self.parent.mode                  # live; there is no setter on purpose
+
+    @property
+    def vision(self):
+        return self.parent.vision                # live, like the mode
+
+    @property
+    def no_vision(self):
+        return self.parent.no_vision             # shared: what one agent learns, all of them know
 
     @property
     def hooks(self):
@@ -128,7 +137,7 @@ class SubAgent(Agent):
         400/422). Then try once more with the tools sent back and tool_choice 'none'; if that fails too, return the last thing the
         subagent said (or a clear step-limit note) instead of an error."""
         try:
-            return self.chat_with_retry()
+            return self.chat()
         except KeyboardInterrupt:
             raise
         except Exception as e:
@@ -136,7 +145,7 @@ class SubAgent(Agent):
                 raise
         self._no_tools, self.tool_choice = False, "none"
         try:
-            return self.chat_with_retry()
+            return self.chat()
         except KeyboardInterrupt:
             raise
         except Exception:
@@ -159,7 +168,7 @@ class SubAgent(Agent):
                     self.compact_if_needed()
                 except Exception:
                     pass
-                text, calls = self._final_chat() if last else self.chat_with_retry()
+                text, calls = self._final_chat() if last else self.chat()
                 self.steps += 1
                 msg = {"role": "assistant", "content": text or ""}
                 if calls:
@@ -168,7 +177,7 @@ class SubAgent(Agent):
                 if not calls or last:
                     return (text or "").strip()
                 for c in calls:
-                    self.messages.append({"role": "tool", "tool_call_id": c["id"], "content": self.exec_tool(c)})
+                    self.add_tool_result(c["id"], self.exec_tool(c))
             return ""
         except KeyboardInterrupt:
             self._repair()
@@ -257,7 +266,7 @@ def run_task(parent, args):
     except KeyboardInterrupt:
         raise
     except Exception as e:                      # contained: the parent just gets a tool result
-        text, failure = "", f"{type(e).__name__}: {str(e)[:300]}"
+        text, failure = "", f"{type(e).__name__}: {redact(str(e))[:300]}"
     finally:
         parent.ws.shell.cwd = saved_cwd
     parent.total_in += sub.total_in

@@ -1,10 +1,11 @@
 """Images: validating files, building OpenAI-style content parts, and keeping base64 out of saved sessions.
 
-A user message that carries images has list content:
+In the conversation a message keeps its images in `_images` (see vision.py). In a request, a user message that carries
+images has list content:
     [{"type": "text", "text": "<prompt>"},
      {"type": "text", "text": "[attached image: a.png]"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}, ...]
-Saved sessions replace each label+image pair with one text part "[image: a.png, 123 KB]" (no bytes), and collapse
-all-text content back to a plain string, so a resumed session never sends a placeholder as an image.
+Saved sessions hold a text note "[image: a.png, 123 KB]" instead (no bytes); list content from older files is made safe
+the same way, so a resumed session never sends a placeholder as an image.
 """
 import base64
 import io
@@ -22,9 +23,19 @@ DOWNSCALE_TRIES = 8
 
 EXT_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 LABEL = {"image/png": "PNG", "image/jpeg": "JPEG", "image/gif": "GIF", "image/webp": "WebP"}
-NOT_VISION = "this model is not marked as vision-capable; use /vision on"
+NOT_VISION = "this model can't view images, or image sending is off (/vision)"
 
 Image = namedtuple("Image", "name mime data note")     # note: '' or e.g. 'downscaled from 8.1 MB'
+
+
+
+class ToolText(str):
+    """A tool result (plain text) that also has images for the model."""
+    def __new__(cls, text, imgs):
+        self = super().__new__(cls, text)
+        self.images = list(imgs)
+        return self
+
 
 _LABEL_RE = re.compile(r"^\[attached image: (.+)\]$")
 
@@ -100,8 +111,7 @@ def describe_file(path):
         return None
     dims = dimensions(head)
     where = f", {dims[0]}x{dims[1]} pixels" if dims else ""
-    return (f"{p.name}: {LABEL[mime]} image{where}, {size_label(size)}. This is an image file, not text, so its bytes are not "
-            f"shown. The user can attach it to a prompt with @{p.name} when the model is vision-capable (/vision on).")
+    return f"{p.name}: {LABEL[mime]} image{where}, {size_label(size)}. This is an image file, not text, so its bytes are not shown."
 
 
 # -- loading ------------------------------------------------------------------------------
@@ -219,6 +229,12 @@ def strip_for_save(messages):
     for m in messages:
         if isinstance(m, dict) and isinstance(m.get("content"), list):
             m = dict(m, content=strip_content(m["content"]))
+        if isinstance(m, dict) and "_images" in m:
+            notes = [_placeholder(i.name, data_url(i)) for i in m["_images"]]
+            if m.get("role") == "tool":
+                notes.append("[The images were not saved; read the file again to see them.]")
+            m = {k: v for k, v in m.items() if k != "_images"}
+            m["content"] = "\n".join([str(m.get("content") or "")] + notes)
         out.append(m)
     return out
 
@@ -227,6 +243,8 @@ def sanitize_loaded(messages):
     """Make list content from a session file safe: an image part without real image data becomes a text placeholder."""
     out = []
     for m in messages:
+        if isinstance(m, dict) and "_images" in m:      # only the running program makes these
+            m = {k: v for k, v in m.items() if k != "_images"}
         content = m.get("content") if isinstance(m, dict) else None
         if isinstance(content, list):
             fixed = []

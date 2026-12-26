@@ -208,7 +208,7 @@ def _run(args, cfg, out, holder):
         agent.no_prompt = True
         agent.markdown = agent.spinner = agent.usage_line = False
         agent.events = out.on_event
-    agent.vision = bool(cfg.get("providers", {}).get(provider, {}).get("vision"))
+    agent.vision = cfg.get("providers", {}).get(provider, {}).get("vision")
     agent.sessions = sessions.SessionStore(ws.root)
     agent.save_sessions = not args.no_session and cfg.get("save_sessions", True) is not False
     note = gitinfo.refusal_notice(ws.root)

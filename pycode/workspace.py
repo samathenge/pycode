@@ -9,6 +9,9 @@ from .shell import ShellManager
 
 
 class Workspace:
+    image_budget = None      # images read_file may hand to the model in this call; None = images can't be sent
+    image_why = ""           # why they can't, for the note the model gets
+
     def __init__(self, root=None, allow_outside=False, shell="auto", checkpoint_base=None, on_output=None):
         self.root = Path(root or Path.cwd()).resolve()
         self.allow_outside = allow_outside

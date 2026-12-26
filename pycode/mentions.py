@@ -6,7 +6,7 @@ path at all (a bare `@property` or `@someone` is silently ignored).
 """
 import re
 
-from . import images, richfiles, textio
+from . import images, richfiles, textio, vision as vision_mod
 from .errors import ToolError
 from .tools import t_list_dir
 
@@ -59,13 +59,15 @@ def expand(ws, text):
     return new, warnings
 
 
-def expand_ex(ws, text, vision=False):
+def expand_ex(ws, text, vision=False, why=""):
     """Return (new_text, warnings, images). Like expand(), and image files are attached (up to images.MAX_IMAGES) only when
-    `vision` is true; otherwise one warning says so and the prompt goes without them."""
+    `vision` is true; otherwise one warning says so and the prompt goes without them. PDF pages without text are attached
+    as images too, up to vision.MAX_LIVE images in all. `why` says why images can't be sent, for the note to the model."""
     mentions = find_mentions(text)
     if not mentions:
         return text, [], []
     warnings, blocks, seen, imgs = [], [], set(), []
+    attached_files, unsent = 0, []
     novision_said = False
     for _m, token, quoted in mentions:
         p, used = _resolve(ws, token, quoted)
@@ -85,11 +87,14 @@ def expand_ex(ws, text, vision=False):
         if not p.is_dir() and images.has_image_ext(p):
             if not vision:
                 if not novision_said:
-                    warnings.append(f"@{used}: {images.NOT_VISION}. Sent without the image.")
+                    warnings.append(f"@{used}: {why or images.NOT_VISION}. Sent without the image.")
                     novision_said = True
+                unsent.append(vision_mod.safe_name(name))
                 continue
-            if len(imgs) >= images.MAX_IMAGES:
-                warnings.append(f"@{used}: only {images.MAX_IMAGES} images per prompt; this one was not attached.")
+            if attached_files >= images.MAX_IMAGES or len(imgs) >= vision_mod.MAX_LIVE:
+                limit = (f"only {images.MAX_IMAGES} images per prompt" if attached_files >= images.MAX_IMAGES
+                         else f"already {vision_mod.MAX_LIVE} images in this prompt")
+                warnings.append(f"@{used}: {limit}; this one was not attached.")
                 continue
             try:
                 img = images.load(p, name)
@@ -99,15 +104,20 @@ def expand_ex(ws, text, vision=False):
             if img.note:
                 warnings.append(f"@{used}: {img.note}.")
             imgs.append(img)
+            attached_files += 1
             continue
         if not p.is_dir() and richfiles.is_rich(p):
             try:
-                r = richfiles.read_rich(p, root=ws.root)
+                r = richfiles.read_rich(p, root=ws.root, image_budget=vision_mod.MAX_LIVE - len(imgs) if vision else None, why=why)
             except ToolError as e:
                 warnings.append(f"@{used}: {e}; not included.")
                 continue
             body = r.text if len(r.text) <= MAX_CHARS else r.text[:MAX_CHARS] + "\n[... truncated; use read_file with pages for the rest]"
-            blocks.append(f"{richfiles.label(name, r.summary)}\n--- {name} ---\n{body.rstrip(chr(10))}\n--- end {name} ---")
+            blocks.append(f"{richfiles.label(name, r.summary)}\n--- {name} ---\n{body.rstrip(chr(10))}\n--- end {name} ---"
+                          + (f"\n{r.note}" if r.note else ""))
+            imgs += [i._replace(name=i.name.replace(p.name, name, 1)) for i in r.images]
+            if r.note and "missing" in r.note:
+                warnings.append(f"@{used}: some page images could not be made.")
             continue
         if p.is_dir():
             try:
@@ -141,6 +151,8 @@ def expand_ex(ws, text, vision=False):
             ws.mark_known(p)           # the model has seen the whole file, so it may edit it without read_file
             head = f"--- {name} ({body.count(chr(10)) + (0 if body.endswith(chr(10)) or not body else 1)} lines{enc_note}) ---"
         blocks.append(f"{head}\n{body.rstrip(chr(10))}\n--- end {name} ---")
+    if unsent and why:
+        blocks.append(f"[Not attached because {why}: {', '.join(unsent)}]")
     if imgs:
         listing = ", ".join(f"{i.name} ({images.LABEL[i.mime]}, {images.size_label(len(i.data))})" for i in imgs)
         blocks.append(f"[Images attached with @ to this message: {listing}]")

@@ -5,6 +5,8 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+- Vision is now automatic (`/vision auto`, the new default): image files, `@image` and scanned PDF pages are sent to the model, which means they go to your provider; `/vision off` stops it. Uses the new dependency `pypdfium2`.
+
 ## [0.4.0b22]
 
 ### Added

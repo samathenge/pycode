@@ -87,7 +87,7 @@ def test_requires_python_matches_classifiers_and_ci_matrix():
 
 # ---- file libraries -------------------------------------------------------
 
-FILE_LIBRARIES = {"pypdf", "python-docx", "openpyxl", "python-pptx", "pillow", "reportlab", "xlrd"}
+FILE_LIBRARIES = {"pypdf", "python-docx", "openpyxl", "python-pptx", "pillow", "reportlab", "xlrd", "pypdfium2"}
 
 
 def names(requirements):
@@ -115,7 +115,7 @@ def test_file_libraries_are_not_imported_at_startup(tmp_path, argv):
         f"    main({argv!r})\n"
         "except SystemExit as e:\n"
         "    assert not e.code, e.code\n"
-        "heavy = {'pypdf', 'docx', 'openpyxl', 'pptx', 'PIL', 'reportlab', 'lxml', 'xlrd'}\n"
+        "heavy = {'pypdf', 'docx', 'openpyxl', 'pptx', 'PIL', 'reportlab', 'lxml', 'xlrd', 'pypdfium2'}\n"
         "print('LOADED', sorted(heavy & {m.split('.')[0] for m in sys.modules}))\n"
     )
     env = {**os.environ, "PYTHONPATH": str(ROOT), "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}

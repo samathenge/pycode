@@ -24,20 +24,35 @@ def clip(text, limit=MAX_TOOL_OUTPUT):
 
 
 # -- reading / searching -----------------------------------------------------------------
+def _with_image(ws, p, desc):
+    if ws.image_budget is None:
+        if ws.image_why:
+            return f"{desc} [Not attached: {ws.image_why}.]"
+        return f"{desc} The user can attach it to a prompt with @{p.name} when the model can view images (/vision)."
+    if ws.image_budget <= 0:
+        return f"{desc} [Not attached: the image limit for this step is reached; read it again in your next step.]"
+    try:
+        img = images.load(p)
+    except ToolError as e:
+        return f"{desc} [Not attached: {e}]"
+    return images.ToolText(f"{desc} The image is attached; if you cannot see it, say so instead of guessing.", [img])
+
+
 def t_read_file(ws, path, offset=1, limit=2000, pages=None):
     p = ws.safe_read_path(path)
     if not p.is_file():
         raise ToolError(f"Not a file: {path}")
     if richfiles.is_rich(p):
-        r = richfiles.read_rich(p, pages, root=ws.root)
+        r = richfiles.read_rich(p, pages, root=ws.root, image_budget=ws.image_budget, why=ws.image_why)
         if richfiles.kind_of(p) == "ipynb":
             ws.mark_known(p)          # notebook_edit needs the model to have read it
-        return richfiles.label(path, r.summary) + "\n" + r.text
+        text = "\n".join(x for x in (richfiles.label(path, r.summary), r.text, r.note) if x)
+        return images.ToolText(text, r.images) if r.images else text
     if images.has_image_ext(p):
         desc = images.describe_file(p)
         if not desc:
             raise ToolError(f"{path} has an image file name but its contents are not a PNG, JPEG, GIF or WebP image.")
-        return desc
+        return _with_image(ws, p, desc)
     tf = textio.read(p)
     text = tf.text
     ws.mark_known(p)
@@ -288,7 +303,8 @@ S = {"type": "string"}
 TOOLS = {
     "read_file": (t_read_file, _fn("read_file", "Read a text file with line numbers. You must read a file before editing or overwriting it. "
                   "Also reads PDF, Jupyter notebook (.ipynb), Word (.docx/.doc), Excel (.xlsx/.xls) and PowerPoint (.pptx/.ppt) files as extracted text (read-only; "
-                  "edit_file/write_file cannot change them; use notebook_edit for notebook cells). For an image it only describes the file.",
+                  "edit_file/write_file cannot change them; use notebook_edit for notebook cells). For an image, or a PDF page with no text (a scan), "
+                  "you are sent the picture when the model can view images (at most 5 PDF pages as pictures per call).",
                   {"path": S, "offset": {"type": "integer", "description": "1-based start line"},
                    "limit": {"type": "integer", "description": "max lines (default 2000)"},
                    "pages": {"type": "string", "description": "PDF pages, notebook cells or slides to read, e.g. \"3\", \"1-5\" or \"6-\" (1-based); at most 20 PDF pages per call"}}, ["path"])),

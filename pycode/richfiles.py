@@ -1,8 +1,8 @@
 """Reading PDF, Jupyter notebook and Office files as plain text for read_file and @file.
 
 Nothing here executes anything from a document: notebooks are parsed as JSON and never run, Office files are
-opened by libraries that do not run macros (.docm is refused; .xlsm is read as data only), PDFs are only
-text-extracted (no OCR). Old .doc and .ppt files are converted first, with macros disabled (see oldoffice.py). Parsing happens in a worker thread with a wall-clock timeout, after a size check.
+opened by libraries that do not run macros (.docm is refused; .xlsm is read as data only), PDFs are
+text-extracted (no OCR); pages without text can be turned into images, in a separate process (see pdfrender.py). Old .doc and .ppt files are converted first, with macros disabled (see oldoffice.py). Parsing happens in a worker thread with a wall-clock timeout, after a size check.
 """
 import json
 import re
@@ -12,13 +12,15 @@ from collections import namedtuple
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import oldoffice, xlsguard
+from . import images, oldoffice, pdfrender, xlsguard
 from .errors import ToolError, repair_hint
 
 MAX_FILE_BYTES = 25 * 1024 * 1024        # refuse to parse anything bigger
 MAX_UNZIPPED_BYTES = 250 * 1024 * 1024   # zip-based formats: total uncompressed size (zip bombs)
 MAX_CHARS = 20_000                       # output cap, same order as text files
 PARSE_TIMEOUT = 30.0                     # seconds
+MAX_PAGE_IMAGES = 5                      # page images per call
+NO_TEXT = "[no extractable text on this page (scanned image? there is no OCR)]"
 MAX_PDF_PAGES = 20                       # pages per call
 MAX_PPTX_SLIDES = 30
 MAX_NB_CELLS = 60
@@ -28,7 +30,9 @@ MAX_XLSX_ROWS = 100
 MAX_XLSX_COLS = 30
 CELL_CHARS = 100
 
-Rich = namedtuple("Rich", "text summary")     # text: the body for the model; summary: e.g. "PDF, 12 pages"
+# text: the body for the model; summary: e.g. "PDF, 12 pages"; blank: PDF pages shown that have no text;
+# images: page images; note: a line about them that callers put after the (possibly shortened) text
+Rich = namedtuple("Rich", "text summary blank images note", defaults=((), (), ""))
 
 KINDS = {".pdf": "pdf", ".ipynb": "ipynb", ".docx": "docx", ".docm": "docx", ".xlsx": "xlsx", ".xlsm": "xlsx", ".pptx": "pptx",
          ".xls": "xls", ".doc": "doc", ".ppt": "ppt"}
@@ -171,15 +175,17 @@ def _read_pdf(path, pages):
         return Rich("[PDF with no pages]", "PDF, 0 pages")
     want = parse_range(pages, total) if pages else list(range(1, min(total, MAX_PDF_PAGES) + 1))
     capped = want[:MAX_PDF_PAGES]
-    chunks = []
+    chunks, blank = [], []
     for n in capped:
         try:
             txt = (reader.pages[n - 1].extract_text() or "").strip()
         except Exception:
-            txt = ""
+            blank.append(n)
             chunks.append(f"--- page {n} ---\n[text could not be extracted from this page]")
             continue
-        chunks.append(f"--- page {n} ---\n" + (txt if txt else "[no extractable text on this page (scanned image? there is no OCR)]"))
+        if not txt:
+            blank.append(n)
+        chunks.append(f"--- page {n} ---\n" + (txt or NO_TEXT))
     body, shown = _fit(chunks, MAX_CHARS)
     last = capped[shown - 1] if shown else capped[0]
     notes = []
@@ -193,7 +199,7 @@ def _read_pdf(path, pages):
         notes.append(f"the next page is {capped[-1] + 1}; use pages=\"{capped[-1] + 1}-\" to continue")
     if notes:
         body += "\n[" + "; ".join(notes) + "]"
-    return Rich(body, f"PDF, {total} pages")
+    return Rich(body, f"PDF, {total} pages", tuple(n for n in blank if n in capped[:shown]))
 
 
 def _out_text(output):
@@ -460,9 +466,46 @@ _READERS = {"pdf": _read_pdf, "ipynb": _read_ipynb, "docx": _read_docx, "xlsx": 
 _CONVERTED = {"doc": "docx", "ppt": "pptx"}      # read by these after LibreOffice has converted them
 
 
-def read_rich(path, pages=None, root=None):
+def page_spec(numbers):
+    """[1, 2, 3, 7] -> "1-3,7", the form the "pages" argument takes."""
+    runs = []
+    for n in numbers:
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
+def _add_page_images(path, r, budget, why):
+    """The result with images for its pages without text, as far as `budget` allows, and a note saying what happened."""
+    if not r.blank:
+        return r
+    if budget is None:                      # images can't be sent: today's text, plus one note when we know why
+        return r._replace(note=f"[Page images not sent: {why}.]") if why else r
+    want = list(r.blank[:max(0, min(budget, MAX_PAGE_IMAGES))])
+    got, problem = pdfrender.render(path, want) if want else ({}, "")
+    text = r.text
+    for n in got:
+        text = text.replace(f"--- page {n} ---\n{NO_TEXT}", f"--- page {n} ---\n[no extractable text on this page; its image is attached]")
+    pics = [images.Image(f"{path.name} page {n}", "image/jpeg", got[n], "") for n in want if n in got]
+    notes = []
+    if got:
+        notes.append(f"page images attached for page(s) {page_spec(sorted(got))}")
+    if problem:
+        notes.append(f"page images missing: {problem}")
+    left = list(r.blank[len(want):])
+    if left:
+        limit = "" if want else "the image limit for this step is reached; "
+        notes.append(f"{limit}page(s) {page_spec(left)} also have no text and are not attached: to see them call read_file "
+                     f"with pages=\"{page_spec(left)}\"")
+    return r._replace(text=text, images=tuple(pics), note="[" + "; ".join(notes) + "]")
+
+
+def read_rich(path, pages=None, root=None, image_budget=None, why=""):
     """Extract text from a supported rich file. Returns Rich(text, summary). Raises ToolError (never a traceback).
-    `root` is the project folder: a LibreOffice found inside it is never run."""
+    `root` is the project folder: a LibreOffice found inside it is never run.
+    `image_budget` is how many PDF page images may be returned; None means images can't be sent (`why` says why)."""
     path = Path(path)
     kind = kind_of(path)
     if kind is None:
@@ -479,7 +522,8 @@ def read_rich(path, pages=None, root=None):
         raise ToolError(f"{path.name} is {size / 1_000_000:.0f} MB, over the {MAX_FILE_BYTES // (1024 * 1024)} MB limit for document files; not parsed.")
     pages = pages if pages not in ("", None) else None
     if kind not in _CONVERTED:
-        return _run_with_timeout(_READERS[kind], path, pages)
+        result = _run_with_timeout(_READERS[kind], path, pages)
+        return _add_page_images(path, result, image_budget, why) if kind == "pdf" else result
     # LibreOffice has its own timeout and runs on this thread, so that Ctrl-C reaches it and it is always cleaned up
     reader = _READERS[_CONVERTED[kind]]
     try:

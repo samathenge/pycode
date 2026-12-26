@@ -13,8 +13,9 @@ import openai
 from . import context as ctx
 from . import agents as agents_mod
 from . import config, sessions
-from . import gitinfo, images, interpreter, memory, mentions, metrics, promptcache, skills
+from . import gitinfo, interpreter, memory, mentions, metrics, promptcache, skills
 from . import todos as todos_mod
+from . import vision as vision_mod
 from . import tools as T
 from . import render, style, ui
 from . import execution_state as estate
@@ -277,7 +278,8 @@ class Agent:
         self.calib = 1.0               # real tokens / estimated tokens, learned from API usage
         self.total_in = self.total_out = 0
         self.last_prompt_tokens = None
-        self.vision = False            # attach @image files? providers.<name>.vision in the config, or /vision on|off
+        self.vision = "auto"           # send images? providers.<name>.vision in the config, or /vision on|off|auto
+        self.no_vision = set()         # (provider, base URL, model) that refused images during this run
         self.notes = []                # one-off notes (e.g. "the user undid your edits") for the next prompt
         self.hooks = None              # a hooks.HookManager; set by the CLI
         self.run_id = uuid.uuid4().hex[:12]   # session id for hooks before a session file exists
@@ -298,9 +300,65 @@ class Agent:
         self._last_usage = None                  # the usage object from the last model call; used for cache reporting
         self.cache_discount = None                # cached input price as a fraction of input price, or None (count at full price)
 
+    # -- images ------------------------------------------------------------------------
+    @property
+    def vision(self):
+        return self._vision
+
+    @vision.setter
+    def vision(self, value):
+        self._vision = vision_mod.parse_mode(value)
+
+    def _vision_key(self):
+        return (self.provider, self.base_url, self.model)
+
+    def no_images_reason(self):
+        """Why images can't be sent right now, or "" when they can."""
+        if self.vision == "off":
+            return vision_mod.OFF
+        if self.vision == "auto" and self._vision_key() in self.no_vision:
+            return vision_mod.UNSUPPORTED
+        return ""
+
+    def _wire(self):
+        why = self.no_images_reason()
+        return vision_mod.wire(self.messages, not why, why)
+
+    def _sends_images(self):
+        return not self.no_images_reason() and vision_mod.count(self.messages) > 0
+
+    def chat(self):
+        """chat_with_retry, and if the provider refuses a request because of its images, once more without them."""
+        try:
+            return self.chat_with_retry()
+        except Exception as e:
+            kind = vision_mod.classify(e) if self._sends_images() else None
+            if kind is None:
+                raise
+            if kind == "unsupported" and self.vision == "auto":
+                self.no_vision.add(self._vision_key())      # _wire() now leaves images out and tells the model
+                ui.console.print(f"[yellow]{escape(self.model)} can't view images; sending without them. "
+                                 "(/vision on overrides this.)[/]")
+                return self.chat_with_retry()
+            before = list(self.messages)
+            why = {"unsupported": "This model can't view images.",
+                   "bad": "The provider could not accept an image (damaged, too large or too many); this does not mean the model lacks vision.",
+                   "maybe": "The provider rejected the request that carried them."}[kind]
+            vision_mod.drop_all(self.messages, why)
+            ui.console.print(f"[yellow]The request with images was refused; retrying without them. {escape(why)}[/]")
+            try:
+                return self.chat_with_retry()
+            except Exception:
+                if kind == "maybe":                  # the images were not the reason: keep them
+                    self.messages[:] = before
+                raise
+
     # -- context ---------------------------------------------------------------------
     def context_tokens(self):
-        return int(ctx.estimate_tokens(self.messages) * self.calib)
+        n = ctx.estimate_tokens(self.messages)
+        if self.no_images_reason():
+            n -= vision_mod.count(self.messages) * ctx.IMAGE_TOKENS
+        return int(n * self.calib)
 
     def context_info(self):
         used = self.context_tokens()
@@ -426,7 +484,8 @@ class Agent:
     def chat_once(self):
         """One streamed model call. Returns (text, tool_calls)."""
         est = ctx.estimate_tokens(self.messages)
-        kw = dict(model=self.model, messages=self.messages, stream=True)
+        pictures = self._sends_images()      # their token cost varies too much between providers to calibrate on
+        kw = dict(model=self.model, messages=self._wire(), stream=True)
         tools = self._tool_schemas()
         if tools:
             kw["tools"] = tools
@@ -447,11 +506,11 @@ class Agent:
             try:
                 stream = self.client.chat.completions.create(**kw)
             except openai.BadRequestError as e:
-                if not self.use_usage or not _mentions_usage_option(e):
+                if not self.use_usage or (pictures and vision_mod.classify(e) in ("unsupported", "bad")) or not _mentions_usage_option(e):
                     raise
-                self.use_usage = False
                 kw.pop("stream_options")
                 stream = self.client.chat.completions.create(**kw)
+                self.use_usage = False       # only once leaving it out is what made the request work
             for chunk in stream:
                 if getattr(chunk, "usage", None):
                     usage = chunk.usage
@@ -484,7 +543,7 @@ class Agent:
             self.last_prompt_tokens = usage.prompt_tokens
             self.total_in += usage.prompt_tokens
             self.total_out += getattr(usage, "completion_tokens", 0) or 0
-            if est > 200:
+            if est > 200 and not pictures:
                 self.calib = min(4.0, max(0.5, usage.prompt_tokens / est))
         else:
             self.turn_est_in += est
@@ -502,7 +561,7 @@ class Agent:
             except KeyboardInterrupt:
                 raise
             except Exception as e:
-                if attempt >= len(RETRY_DELAYS) or not is_transient(e):
+                if attempt >= len(RETRY_DELAYS) or not is_transient(e) or (self._sends_images() and vision_mod.classify(e) == "unsupported"):
                     raise
                 delay = RETRY_DELAYS[attempt]
                 attempt += 1
@@ -657,6 +716,7 @@ class Agent:
 
     def exec_tool(self, call):
         self._ran_for = None                 # seconds the tool itself took; None if it never ran
+        self._tool_images = []
         result = self._exec_tool(call)
         name = str(call.get("name", ""))
         self._last_output = self._full_result or result
@@ -713,6 +773,9 @@ class Agent:
         if not ok:
             return reason
         started = time.monotonic()
+        why = self.no_images_reason()
+        self.ws.image_budget = None if why else max(0, vision_mod.MAX_LIVE - vision_mod.pending(self.messages))
+        self.ws.image_why = why
         try:
             if style.active():
                 spin = render.Indicator(ui.console, self.spinner and self.stream_output and name not in ("task", "skill"))
@@ -742,6 +805,10 @@ class Agent:
             raise
         except Exception as e:  # keep the loop alive on any tool failure
             result = f"Error: {type(e).__name__}: {e}"
+        finally:
+            self.ws.image_budget, self.ws.image_why = None, ""
+        self._tool_images = getattr(result, "images", [])
+        result = str(result)
         self._ran_for = time.monotonic() - started
         if hook_context:
             result += "\n\n[Context added by a PreToolUse hook]\n" + hook_context
@@ -757,6 +824,15 @@ class Agent:
             ui.console.print(f"[dim]{escape(T.clip(result, 800))}[/]", highlight=False)
         self._full_result = result
         return T.clip(result, T.output_limit(name))
+
+    def add_tool_result(self, call_id, result):
+        msg = {"role": "tool", "tool_call_id": call_id, "content": result}
+        if self._tool_images:
+            msg["_images"], self._tool_images = self._tool_images, []
+        self.messages.append(msg)
+        vision_mod.prune(self.messages)
+
+    _tool_images = ()
 
     def _repair(self):
         """After an interrupt, make sure every tool call has a response."""
@@ -941,7 +1017,7 @@ class Agent:
         cached = 0 if est else promptcache.cached_tokens(self._last_usage)
         cost = promptcache.cost_of(self.pricing, din, dout, cached, self.cache_discount)
         metrics.record(self.metrics, user_text, din, dout, seconds, None if cost is None else cost[0])
-        promptcache.note(self.cache, self.messages, tools=self._tool_schemas(), model=self.model,
+        promptcache.note(self.cache, self._wire(), tools=self._tool_schemas(), model=self.model,
                          prompt_tokens=din, cached=cached)
 
     def verify_turn(self):
@@ -1029,7 +1105,8 @@ class Agent:
         self._prev_turn_over = False
         if not self.first_prompt:
             self.first_prompt = " ".join(user_text.split())[:200]
-        expanded, warnings, imgs = mentions.expand_ex(self.ws, user_text, vision=self.vision)
+        why = self.no_images_reason()
+        expanded, warnings, imgs = mentions.expand_ex(self.ws, user_text, vision=not why, why=why)
         for w in warnings:
             ui.console.print(f"[yellow]{escape(w)}[/]")
         if hook_context:
@@ -1038,15 +1115,14 @@ class Agent:
         if self.notes:
             content = "[Notes from the user's session: " + " ".join(self.notes) + "]\n\n" + content
             self.notes = []
-        if imgs:
-            content = images.build_content(content, imgs)
-        self.messages.append({"role": "user", "content": content})
+        self.messages.append({"role": "user", "content": content, **({"_images": imgs} if imgs else {})})
+        vision_mod.prune(self.messages)
         overflowed = False
         try:
             for _ in range(self.max_steps):
                 self.compact_if_needed()
                 try:
-                    text, calls = self.chat_with_retry()
+                    text, calls = self.chat()
                 except openai.BadRequestError as e:
                     low = str(e).lower()
                     if not overflowed and ("context" in low or "too long" in low or "maximum" in low and "token" in low):
@@ -1066,7 +1142,7 @@ class Agent:
                 for c in calls:
                     result = self.exec_tool(c)
                     estate.note_tool(self.execution_state, c["name"], _args_of(c), result)
-                    self.messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+                    self.add_tool_result(c["id"], result)
             n = self.max_steps
             ui.console.print(f"[yellow]Stopped after {n} steps (limit: \"max_steps\" = {n}, default {MAX_STEPS}). "
                              f"Type \"continue\" to go on.[/]")

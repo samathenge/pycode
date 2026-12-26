@@ -9,7 +9,7 @@ except ImportError:
 
 from rich.panel import Panel
 
-from . import __version__, commands, config, hooks, inputline, mcp, mcpconfig, memory, permissions, render, sessions, settings, skillinstall, skills, trust, ui, update_check
+from . import __version__, commands, config, hooks, inputline, mcp, mcpconfig, memory, permissions, render, sessions, settings, skillinstall, skills, trust, ui, update_check, vision
 from . import agents as agents_mod
 from . import style
 from . import context as ctx_mod
@@ -48,7 +48,7 @@ HELP = """[bold]Commands[/]
   /save                  make the current provider and model your default
   /test                  check what your provider supports (plain, streaming, tool calling, usage)
   /debug                 toggle printing of every HTTP request and response (secrets redacted)
-  /vision \\[on|off]       attach @image files to your prompts (only for vision-capable models); /vision alone shows the state
+  /vision \\[on|off|auto]  send images and scanned PDF pages to the model (auto, the default, stops if the model refuses them)
   /window <tokens>       set the model's context size and show where it came from (also: --window, providers.<name>.window or context_window in the config)
 
 [bold]Context and history[/]
@@ -100,7 +100,7 @@ Rules: bash(<pattern>), edit_file(<path pattern>), or just a tool name.[/]"""
 def switch_provider(agent, provider, url, key, model):
     agent.provider, agent.base_url, agent.api_key, agent.model = provider, url, key, model
     agent.client = make_client(key, url, agent.debug)
-    agent.vision = bool(config.load_config().get("providers", {}).get(provider, {}).get("vision"))
+    agent.vision = config.load_config().get("providers", {}).get(provider, {}).get("vision")
 
 
 def update_command(latest=None, check=None):
@@ -830,15 +830,19 @@ def handle_command(agent, line):
         from . import metrics as metrics_mod
         metrics_mod.render_metrics(agent)
     elif cmd == "vision":
-        if rest in ("on", "off"):
-            agent.vision = rest == "on"
+        if rest in vision.MODES:
+            agent.vision = rest
         elif rest:
-            c.print("Usage: /vision on|off")
+            c.print("Usage: /vision on|off|auto", markup=False, highlight=False)
             return
         flag = config.load_config().get("providers", {}).get(agent.provider, {}).get("vision")
-        c.print(f"Vision (attaching @image files): {'on' if agent.vision else 'off'}"
-                + (f"  (providers.{agent.provider}.vision is set in the config)" if flag else "")
-                + ("" if agent.vision else "  Use /vision on only if this model accepts images."), markup=False, highlight=False)
+        note = ""
+        if agent.vision == "auto":
+            note = (f"  {agent.model} refused images earlier in this run, so none are sent. /vision on tries anyway."
+                    if agent.no_images_reason() else
+                    "  Images are sent until the model refuses them. Some models silently ignore images.")
+        c.print(f"Vision: {agent.vision}" + (f"  (providers.{agent.provider}.vision is set in the config)" if flag is not None else "")
+                + note, markup=False, highlight=False)
     elif cmd == "window":
         if rest.isdigit() and int(rest) >= 1000:
             agent.window, agent.window_source = int(rest), "command"

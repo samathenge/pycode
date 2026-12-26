@@ -61,6 +61,7 @@ def message_chars(m):
                 for p in content)
     else:
         n = len(str(content or ""))
+    n += int(IMAGE_TOKENS * CHARS_PER_TOKEN) * len(m.get("_images") or [])
     for tc in m.get("tool_calls") or []:
         fn = tc.get("function", {})
         n += len(fn.get("name", "")) + len(fn.get("arguments", ""))
@@ -136,7 +137,7 @@ def render_transcript(msgs, per_message=1500, total=60_000):
     out = []
     for m in msgs:
         role = m["role"]
-        body = content_text(m.get("content"))
+        body = content_text(m.get("content")) + " [image]" * len(m.get("_images") or [])
         if role == "tool":
             body = body if len(body) <= per_message else body[:per_message] + " ...[clipped]"
             out.append(f"[tool result] {body}")
@@ -192,13 +193,20 @@ def truncate_fallback(messages, budget_tokens, keep_recent=6):
     for i in range(1, max(1, len(messages) - keep_recent)):
         m = messages[i]
         if m["role"] == "tool" and len(str(m.get("content") or "")) > 300:
-            messages[i] = dict(m, content="[old tool output removed to save context]")
+            messages[i] = {k: v for k, v in m.items() if k != "_images"}
+            messages[i]["content"] = "[old tool output removed to save context]"
         if size() <= budget_tokens * 0.8:
             return
     while size() > budget_tokens and len(messages) > keep_recent + 2 and last_user_index(messages) != 1:
         del messages[1]
         while len(messages) > 1 and messages[1]["role"] == "tool":
             del messages[1]
+    if size() > budget_tokens:           # still too big: images the model has already seen go too
+        seen = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=0)
+        for i in range(1, seen):
+            if messages[i].get("_images"):
+                messages[i] = {k: v for k, v in messages[i].items() if k != "_images"}
+                messages[i]["content"] = prepend_text(messages[i].get("content"), "[images removed to save context]\n")
 
 
 # -- history validity (used when resuming a saved session) --------------------------------
