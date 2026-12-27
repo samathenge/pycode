@@ -8,7 +8,7 @@ file's folder, one level deep, size-capped).
 import re
 from pathlib import Path
 
-from . import config, textio
+from . import config, safefs, textio
 from .errors import ToolError
 
 PROJECT_NAMES = ("PYCODE.md", "AGENTS.md", "CLAUDE.md")
@@ -26,9 +26,20 @@ def project_memory_path(root):
     """The project's memory file: the first of PYCODE.md/AGENTS.md/CLAUDE.md that exists, else PYCODE.md."""
     root = Path(root)
     for name in PROJECT_NAMES:
-        if (root / name).is_file():
+        if (root / name).is_file() and safefs.readable(root / name, root):
             return root / name
     return root / "PYCODE.md"
+
+
+def skipped(root):
+    """Names of project memory files that are not used because they are links leading outside the project."""
+    root = Path(root)
+    return [n for n in PROJECT_NAMES if safefs.is_link(root / n) and not safefs.readable(root / n, root)]
+
+
+def skipped_note(root):
+    names = skipped(root)
+    return f"Skipped {len(names)} project instruction file(s) that link outside the project: {', '.join(names)}." if names else ""
 
 
 def _read(p, limit):
@@ -74,7 +85,7 @@ def load(ws):
         except OSError:
             pass
     p = project_memory_path(ws.root)
-    if p.is_file():
+    if p.is_file() and safefs.readable(p, ws.root):
         try:
             out.append(("project", p.name, _cap(expand_imports(p, _read(p, PROJECT_LIMIT * 4)), PROJECT_LIMIT)))
         except OSError:
@@ -93,10 +104,12 @@ def system_prompt_sections(ws):
     return "".join(parts)
 
 
-def append_note(path, note):
+def append_note(path, note, root=None):
     """Add `- note` as a new line at the end of a memory file (creating it). Returns an error string or None."""
     path = Path(path)
     note = " ".join(note.split())
+    if root is not None and safefs.is_link(path) and not safefs.readable(path, root):
+        return f"Could not write {path}: it is a link that leads outside the project."
     try:
         if path.is_file():
             tf = textio.read(path)               # keep the file's own encoding and line endings

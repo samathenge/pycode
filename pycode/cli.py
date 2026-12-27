@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import __version__, config, gitinfo, hooks, mcp, providers, render, sessions, style, ui, update_check
+from . import __version__, config, gitinfo, hooks, mcp, memory, providers, render, sessions, style, ui, update_check
 from .agent import Agent, resolve_max_steps
 from .permissions import PermissionManager
 from .providers import PROVIDERS, is_local_url, pick_provider, prompt_custom, resolve, server_context_window
@@ -212,6 +212,9 @@ def _run(args, cfg, out, holder):
     agent.sessions = sessions.SessionStore(ws.root)
     agent.save_sessions = not args.no_session and cfg.get("save_sessions", True) is not False
     note = gitinfo.refusal_notice(ws.root)
+    if note:
+        ui.console.print(note, style="dim", markup=False, highlight=False)
+    note = memory.skipped_note(ws.root)
     if note:
         ui.console.print(note, style="dim", markup=False, highlight=False)
     intro = restore_session(agent, args)

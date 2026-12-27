@@ -13,7 +13,7 @@ import time
 from itertools import islice
 from pathlib import Path
 
-from . import clipboard, commands, config, gitinfo, skills, ui, update_check
+from . import clipboard, commands, config, gitinfo, safefs, skills, ui, update_check
 from . import style as style_mod
 from .clipboard import read_clipboard_text
 
@@ -268,6 +268,8 @@ def list_candidates(ws, dir_part, cache=None, ttl=3.0):
         return []
     items = []
     for e in raw:
+        if safefs.is_link(e.path) and not safefs.readable(e.path, ws.root):
+            continue
         try:
             d = e.is_dir()
         except OSError:
@@ -356,7 +358,7 @@ def git_branch(root):
             line = gitdir.read_text(encoding="utf-8", errors="replace").strip()
             gitdir = (Path(root) / line[len("gitdir:"):].strip()) if line.startswith("gitdir:") else None
         branch = None
-        if gitdir is not None and gitdir.is_dir():
+        if gitdir is not None and gitdir.is_dir() and not safefs.is_link(gitdir / "HEAD"):
             head = (gitdir / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
             if head.startswith("ref:"):
                 branch = head.split("/", 2)[-1] if head.startswith("ref: refs/heads/") else head[4:].strip()

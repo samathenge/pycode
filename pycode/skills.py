@@ -24,7 +24,7 @@ import stat
 from collections import namedtuple
 from pathlib import Path
 
-from . import commands, config, frontmatter, interpreter, settings, textio, ui
+from . import commands, config, frontmatter, interpreter, safefs, settings, textio, ui
 from .errors import repair_hint
 from .ui import escape
 
@@ -181,6 +181,9 @@ def discover_all(root, builtins=(), command_names=(), mark=True):
             label = _label(folder, scope, origin, root)
             md = _skill_md(folder)
             if md is None:
+                continue
+            if scope == "project" and not safefs.readable(folder, root):
+                _warn_once(warnings, f"{label}: the folder links outside the project; skipped.", mark)
                 continue
             if scope != "bundled" and not _inside(folder, directory):
                 _warn_once(warnings, f"{label}: the folder points outside {directory}; skipped.", mark)

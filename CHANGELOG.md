@@ -5,6 +5,15 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Security
+- Searching, listing, instruction files and project commands, agents, skills and settings no longer follow a symlink or junction out of the project (unless `--allow-outside`). Deny and ask rules also apply to a link's target.
+- `grep` now leaves out files that a `read_file` deny rule covers.
+
+### Fixed
+- Shell, background job and hook output is kept in bounded memory: the start and the end, with a note of what was dropped.
+- Verification compiles Python files that have a BOM or a declared encoding, checks every changed Python file (not only the first 20), and says `PARTIAL` when anything was not checked.
+- A symlink loop no longer crashes a file tool.
+
 ## [0.4.0b23]
 
 - Four new bundled skills: `systematic-debugging`, `verification-before-completion`, `hallmark` (web/UI design) and `humanizer` (only when asked).

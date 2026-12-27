@@ -10,6 +10,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import safefs
+
 TIMEOUT = 5            # seconds for quick queries (status, log, branch)
 LIST_TIMEOUT = 15      # seconds for listing every file in a big repository
 # Folders that glob/grep skip everywhere (single source of truth; tools.py imports it). In a git repo this is
@@ -116,7 +118,8 @@ def list_files(root, base=None):
         if not name or SKIP_DIRS.intersection(name.split("/")[:-1]):   # folder names only, not the file's own name
             continue
         p = root / name
-        if p.is_file():          # tracked-but-deleted files are still in the index
+        # tracked-but-deleted files are still in the index; links are kept so the caller can check and count them
+        if p.is_file() or (safefs.is_link(p) and not (p.is_dir() and safefs.readable(p, root))):
             out.append(p)
     return out
 

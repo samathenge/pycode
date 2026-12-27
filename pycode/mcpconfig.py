@@ -12,7 +12,7 @@ import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import config, settings
+from . import config, safefs, settings
 from .mcp import NAME_RE, Spec, clean_line
 
 SCOPES = ("user", "project", "local")
@@ -107,11 +107,18 @@ def target_path(scope, root):
     return settings.local_settings_path(root)
 
 
+def _load(path, root):
+    """A project settings file's JSON; {} for one that links outside the project."""
+    return config.load_json(path) if safefs.readable(path, root) else {}
+
+
 def defined_in(root, name):
     """Scopes (of the three files pycode may write) that define `name`."""
     out = []
     for scope in SCOPES:
-        servers = config.load_json(target_path(scope, root)).get("mcpServers")
+        path = target_path(scope, root)
+        data = config.load_json(path) if scope == "user" else _load(path, root)
+        servers = data.get("mcpServers")
         if isinstance(servers, dict) and name in servers:
             out.append(scope)
     return out
@@ -120,7 +127,8 @@ def defined_in(root, name):
 def claude_files_defining(root, name):
     out = []
     for path in (config.CLAUDE_DIR / "settings.json", Path(root) / ".claude" / "settings.json", Path(root) / ".claude" / "settings.local.json"):
-        servers = config.load_json(path).get("mcpServers")
+        data = config.load_json(path) if path.parent == config.CLAUDE_DIR else _load(path, root)
+        servers = data.get("mcpServers")
         if isinstance(servers, dict) and name in servers:
             out.append(path)
     return out
@@ -145,6 +153,8 @@ def _write(scope, path, data):
 def add(root, name, entry, scope):
     """Write the entry. Raises ConfigError if that name already exists in that file."""
     path = target_path(scope, root)
+    if scope != "user" and not safefs.readable(path, root):
+        raise ConfigError(f"{path} links outside the project; pycode will not read or write it")
     data = config.load_config() if scope == "user" else config.load_json(path)
     servers = data.setdefault("mcpServers", {})
     if not isinstance(servers, dict):
@@ -158,6 +168,8 @@ def add(root, name, entry, scope):
 
 def remove(root, name, scope):
     path = target_path(scope, root)
+    if scope != "user" and not safefs.readable(path, root):
+        raise ConfigError(f"{path} links outside the project; pycode will not read or write it")
     data = config.load_config() if scope == "user" else config.load_json(path)
     servers = data.get("mcpServers")
     if not isinstance(servers, dict) or name not in servers:

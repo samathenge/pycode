@@ -699,7 +699,7 @@ def save_note(agent, note):
     if target is None:
         c.print("Cancelled.")
         return False
-    err = memory.append_note(target, note)
+    err = memory.append_note(target, note, root=agent.ws.root if ans == "p" else None)
     if err:
         c.print(f"[red]{escape(err)}[/]")
         return False
@@ -895,6 +895,8 @@ def handle_command(agent, line):
         todos_mod.render(ws.todos)
     elif cmd == "memory":
         loaded = memory.load(ws)
+        if memory.skipped_note(ws.root):
+            c.print(memory.skipped_note(ws.root), markup=False, highlight=False)
         if not loaded:
             c.print("No memory files loaded. Create PYCODE.md in the project (or run /init), or ~/.pycode/PYCODE.md for notes that apply everywhere.")
         for scope, name, text in loaded:

@@ -31,6 +31,7 @@ import threading
 from collections import namedtuple
 
 from . import permissions, settings, trust, ui
+from .outbuf import HeadTail
 from .shell import kill_tree
 
 EVENTS = ("PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "SessionEnd", "Stop", "SubagentStop")
@@ -138,7 +139,7 @@ def run_command(spec, command, stdin_bytes, timeout, cwd, env):
         proc = subprocess.Popen(spec.argv(command, track_cwd=False), **kw)
     except OSError as e:
         return Outcome(None, b"", b"", False, f"could not start: {e}")
-    out, err = bytearray(), bytearray()
+    out, err = HeadTail(OUT_CAP * 2, OUT_CAP * 2), HeadTail(OUT_CAP * 2, OUT_CAP * 2)
 
     def drain(stream, sink):
         try:
@@ -146,9 +147,7 @@ def run_command(spec, command, stdin_bytes, timeout, cwd, env):
                 chunk = stream.read1(65536)
                 if not chunk:
                     break
-                room = OUT_CAP * 2 - len(sink)       # keep reading (so the hook never blocks) but store only the first part
-                if room > 0:
-                    sink.extend(chunk[:room])
+                sink.add(chunk)                      # keep reading (so the hook never blocks); only the start and end are kept
         except (OSError, ValueError):
             pass
 
@@ -183,11 +182,19 @@ def run_command(spec, command, stdin_bytes, timeout, cwd, env):
         raise
     for t in threads:
         t.join(timeout=3)
-    return Outcome(rc, bytes(out), bytes(err), timed_out, None)
+    return Outcome(rc, out.take(), err.take(), timed_out, None)
 
 
 def _text(b):
     return b.decode("utf-8", errors="replace")
+
+
+def _clip(text):
+    """At most about OUT_CAP characters: the start and the end, with a marker for what was left out."""
+    if len(text) <= OUT_CAP:
+        return text
+    half = OUT_CAP // 2
+    return f"{text[:half]}\n[... {len(text) - OUT_CAP} characters of hook output dropped ...]\n{text[-half:]}"
 
 
 def _json_object(text):
@@ -321,7 +328,7 @@ class HookManager:
             if h.on_failure == "block" and event in ("PreToolUse", "UserPromptSubmit"):
                 res.blocked, res.reason = True, f"the hook '{h.short(50)}' {why} and is set to block on failure"
             return
-        out, err = _text(o.out)[:OUT_CAP].strip(), _text(o.err)[:OUT_CAP].strip()
+        out, err = _clip(_text(o.out).strip()), _clip(_text(o.err).strip())
         if o.rc == 2:
             msg = err or out or "blocked by a hook (exit code 2)"
             if event in ("PreToolUse", "UserPromptSubmit"):

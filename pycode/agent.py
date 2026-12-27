@@ -258,6 +258,7 @@ class Agent:
                  debug=False, block_shell_delete=True, window_source="config"):
         self.provider, self.model, self.base_url, self.api_key = provider, model, base_url, api_key
         self.ws, self.perms = ws, perms
+        ws.read_block = perms.read_blocked      # searches ask the read rules about each file
         perms.shell = ws.shell.spec.name
         self.mode = mode
         self.window = int(window)
@@ -1028,7 +1029,7 @@ class Agent:
         if not self.verify or not self.stream_output:          # off, or a subagent (only the main agent verifies)
             return
         changed = self._changed_this_turn()
-        code = [p for p in changed if verification.is_code(p)]
+        code = [p for p in changed if verification.is_code(p) and not self._meant_to_be_gone(p)]
         if not code:
             return
         if not render.terminal_ok(ui.console):                  # -p, pipes, JSON, CI: output stays exactly as without this feature
@@ -1040,14 +1041,32 @@ class Agent:
         if not block:
             return
         failed = [r for r in results if not r["ok"]]
-        if failed or not ui.quiet:
-            style = "red" if failed else "dim"
+        partial = verification.is_partial(results)
+        if failed or partial or not ui.quiet:
+            style = "red" if failed else "yellow" if partial else "dim"
             ui.console.print(f"[{style}]Verification[/]\n" + escape(block), highlight=False)
-        line = f"Verification of your last changes ({', '.join('failed' if f else 'ok' for f in failed)}, " \
-               f"{len(failed)} failed):\n{block}"
+        state = f"{len(failed)} failed" if failed else "none failed"
+        if partial:
+            state += ", PARTIAL: do not report this as fully verified"
+        elif not failed:
+            state = "passed"
+        line = f"Verification of your last changes ({state}):\n{block}"
         if failed:
             line += "\nFix these before saying the work is done."
         self.notes.append(line)
+
+    def _meant_to_be_gone(self, rel):
+        """A file written this turn that is missing on purpose: deleted with delete_file, or a scratch helper script."""
+        p = self.ws.root / rel
+        if p.exists():
+            return False
+        gone = [self.ws.root.joinpath(*T.SCRATCH)]
+        for d in self._deleted:
+            try:
+                gone.append(self.ws.safe_path(d))
+            except ToolError:
+                pass
+        return any(g == p or g in p.parents for g in gone)
 
     def _changed_this_turn(self):
         """Project-relative paths of files written in the turn that just ended (the current checkpoint turn)."""

@@ -10,14 +10,16 @@ import re
 import shutil
 import signal
 import subprocess
-import tempfile
 import threading
 import time
 from pathlib import Path
 
 from .errors import ToolError
+from .outbuf import HeadTail
 
 MARKER = "__PYCODE_CWD__"
+CHUNK = 65536
+LINE_MAX = 65536        # a longer line is streamed in one cut piece; the buffer's own limit is separate (outbuf.py)
 
 _POSIX_TRAP = "trap 'printf \"\\n%s%%s\\n\" \"$PWD\"' EXIT\n" % MARKER
 _PS_PRE = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'\n"
@@ -92,10 +94,84 @@ def kill_tree(proc):
             pass
 
 
+def _drain(stream, on_chunk):
+    """Read a child's output to the end, in bounded pieces, so that it never blocks on a full pipe."""
+    try:
+        while True:
+            chunk = stream.read1(CHUNK)
+            if not chunk:
+                break
+            on_chunk(chunk)
+    except (OSError, ValueError):
+        pass
+    finally:
+        try:
+            stream.close()
+        except OSError:
+            pass
+
+
+class _Lines:
+    """Passes output to the buffer, and line by line to the screen. Remembers the last cwd marker, which the buffer
+    could drop if something went on printing after it."""
+
+    def __init__(self, buf, on_line):
+        self.buf, self.on_line = buf, on_line
+        self.part = bytearray()
+        self.cut = False            # the rest of an over-long line is not streamed
+        self.held = None            # a blank line is held back: the cwd marker is always preceded by one we added
+        self.marker = None
+
+    def feed(self, chunk):
+        self.buf.add(chunk)
+        start = 0
+        while start < len(chunk):
+            nl = chunk.find(b"\n", start)
+            end = len(chunk) if nl < 0 else nl + 1
+            room = LINE_MAX - len(self.part)
+            self.part += chunk[start:min(end, start + room)]
+            if end - start > room or (nl < 0 and len(self.part) >= LINE_MAX):
+                self._emit(cut=True)
+            if nl >= 0:
+                self._emit()
+                self.cut = False
+            start = end
+
+    def _emit(self, cut=False):
+        if not self.part or self.cut:
+            self.part.clear()
+            return
+        line = self.part.decode("utf-8", "replace").replace("\r\n", "\n")
+        self.part.clear()
+        if cut:
+            self.cut = True
+            line = line.rstrip("\n") + " [... long line cut ...]\n"
+        if MARKER in line:
+            self.marker = line
+            return
+        if not self.on_line:
+            return
+        try:
+            if self.held is not None:
+                self.on_line(self.held)
+                self.held = None
+            if line.strip() == "":
+                self.held = line
+            else:
+                self.on_line(line)
+        except Exception:           # a screen that can't print must not stop the draining
+            self.on_line = None
+
+    def close(self):
+        self._emit()
+
+
 class Job:
-    def __init__(self, jid, command, proc, log_path, logf):
-        self.id, self.command, self.proc, self.log_path, self.logf = jid, command, proc, log_path, logf
-        self.pos = 0
+    def __init__(self, jid, command, proc):
+        self.id, self.command, self.proc = jid, command, proc
+        self.unread = HeadTail()        # output not yet asked for; kept in memory, bounded, no log file
+        self.thread = threading.Thread(target=_drain, args=(proc.stdout, self.unread.add), daemon=True)
+        self.thread.start()
         self.started = time.time()
 
     @property
@@ -112,7 +188,6 @@ class ShellManager:
         self.spec = detect_shell(pref)
         self.jobs = {}
         self._n = 0
-        self._log_dir = None
         atexit.register(self.shutdown)
 
     # -- helpers ---------------------------------------------------------------
@@ -163,22 +238,12 @@ class ShellManager:
     def run(self, command, timeout=120, on_line=None):
         """Run a command, streaming lines to on_line. Returns (returncode, output, timed_out, note)."""
         proc = self._popen(self.spec.argv(command, track_cwd=True), subprocess.PIPE)
-        lines = []
+        buf = HeadTail()
+        lines = _Lines(buf, on_line)
 
         def reader():
-            held = None   # a blank line is held back: the cwd marker is always preceded by one we added
-            for raw in iter(proc.stdout.readline, b""):
-                line = raw.decode("utf-8", "replace").replace("\r\n", "\n")
-                lines.append(line)
-                if not on_line or MARKER in line:
-                    continue
-                if held is not None:
-                    on_line(held)
-                    held = None
-                if line.strip() == "":
-                    held = line
-                else:
-                    on_line(line)
+            _drain(proc.stdout, lines.feed)
+            lines.close()
 
         t = threading.Thread(target=reader, daemon=True)
         t.start()
@@ -200,20 +265,18 @@ class ShellManager:
             proc.wait()
             raise
         t.join(1.0)
-        text, new_cwd = self._split_marker("".join(lines))
+        text, new_cwd = self._split_marker(buf.take().decode("utf-8", "replace").replace("\r\n", "\n"))
+        if new_cwd is None and lines.marker:
+            new_cwd = self._split_marker(lines.marker)[1]
         note = self._update_cwd(new_cwd)
         return proc.returncode, text, timed_out, note
 
     # -- background jobs ---------------------------------------------------------------
     def start_background(self, command):
-        if self._log_dir is None:
-            self._log_dir = Path(tempfile.mkdtemp(prefix="pycode-jobs-"))
         self._n += 1
         jid = f"bg{self._n}"
-        log_path = self._log_dir / f"{jid}.log"
-        logf = open(log_path, "wb")
-        proc = self._popen(self.spec.argv(command, track_cwd=False), logf)
-        self.jobs[jid] = Job(jid, command, proc, log_path, logf)
+        proc = self._popen(self.spec.argv(command, track_cwd=False), subprocess.PIPE)
+        self.jobs[jid] = Job(jid, command, proc)
         return jid
 
     def _job(self, jid):
@@ -226,13 +289,10 @@ class ShellManager:
     def output(self, jid):
         """New output since the last call, plus the job's status."""
         job = self._job(jid)
-        with open(job.log_path, "rb") as f:
-            f.seek(job.pos)
-            data = f.read()
-        job.pos += len(data)
         status = job.status
-        if job.proc.poll() is not None and not job.logf.closed:
-            job.logf.close()
+        if job.proc.poll() is not None:
+            job.thread.join(1.0)            # collect what was still in the pipe
+        data = job.unread.take(reset=True)
         return status, data.decode("utf-8", "replace").replace("\r\n", "\n")
 
     def kill(self, jid):
@@ -243,8 +303,7 @@ class ShellManager:
                 job.proc.wait(timeout=5)
             except Exception:
                 pass
-        if not job.logf.closed:
-            job.logf.close()
+        job.thread.join(1.0)
         return job.status
 
     def list_jobs(self):
@@ -254,10 +313,3 @@ class ShellManager:
         for job in self.jobs.values():
             if job.proc.poll() is None:
                 kill_tree(job.proc)
-            try:
-                job.logf.close()
-            except Exception:
-                pass
-        if self._log_dir:
-            shutil.rmtree(self._log_dir, ignore_errors=True)
-            self._log_dir = None

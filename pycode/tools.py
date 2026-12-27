@@ -6,7 +6,7 @@ import platform
 import re
 from pathlib import Path
 
-from . import gitinfo, images, interpreter, notebook, richfiles, textio, ui, web, websearch
+from . import gitinfo, images, interpreter, notebook, richfiles, safefs, textio, ui, web, websearch
 from . import todos as todolist
 from .errors import ToolError
 from .ui import escape
@@ -67,20 +67,61 @@ def t_read_file(ws, path, offset=1, limit=2000, pages=None):
     return f"{note}\n{out}" if note else out
 
 
+def _skip_note(outside, denied=0):
+    parts = []
+    if outside:
+        parts.append(f"skipped {outside} link(s) that lead outside the project, are broken or loop")
+    if denied:
+        parts.append(f"skipped {denied} file(s) covered by a read rule")
+    return f"\n[{'; '.join(parts)}]" if parts else ""
+
+
 def t_list_dir(ws, path="."):
     p = ws.safe_path(path)
     if not p.is_dir():
         raise ToolError(f"Not a directory: {path}")
-    items = sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
+    items, skipped = [], 0
+    for x in p.iterdir():
+        # a link that leads out would tell what is there; a broken link whose target is inside is still listed
+        if not ws.allow_outside and safefs.is_link(x) and not _may_read(ws, safefs.real(x)):
+            skipped += 1
+        else:
+            items.append(x)
+    items.sort(key=lambda x: (not x.is_dir(), x.name.lower()))
     if items:
         ignored = gitinfo.ignored_paths(ws.root, items)
         items = [i for i in items if i not in ignored]
-    return "\n".join(f"{i.name}/" if i.is_dir() else i.name for i in items[:500]) or "[empty]"
+    return ("\n".join(f"{i.name}/" if i.is_dir() else i.name for i in items[:500]) or "[empty]") + _skip_note(skipped)
+
+
+def _may_read(ws, target):
+    return target is not None and (ws.allow_outside or safefs.within(target, ws.root)
+                                   or any(safefs.within(target, r) for r in ws.skill_roots))
 
 
 def _walk(base):
+    """Every file under base. Symlinked folders are not entered (they are yielded, so that one leading outside can be
+    counted); a Windows junction is entered only once, so a junction that points back up can't loop."""
+    seen = set()
     for dirpath, dirnames, filenames in os.walk(base):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        keep = []
+        for d in dirnames:
+            if d in SKIP_DIRS:
+                continue
+            p = Path(dirpath) / d
+            if os.path.islink(p):
+                yield p
+            elif safefs.is_link(p):
+                target = safefs.real(p)
+                here = safefs.real(dirpath)
+                if target is None or here is None or safefs.within(here, target) or target in seen:
+                    continue
+                seen.add(target)
+                yield p                       # counted if it leads outside, ignored otherwise (it is a folder)
+                keep.append(d)
+            else:
+                keep.append(d)
+        dirnames[:] = keep
         for f in filenames:
             yield Path(dirpath) / f
 
@@ -94,16 +135,42 @@ def iter_files(ws, base):
     return _walk(base)
 
 
+def safe_files(ws, base, skipped):
+    """(shown path, real path, is_link) for each file of iter_files that may be read. Links leading outside the
+    project (directly, or through a linked parent folder), broken links and loops go into the set `skipped`."""
+    parents = {}
+
+    def parent(d):
+        if d not in parents:
+            parents[d] = safefs.real(d)
+        return parents[d]
+
+    for f in iter_files(ws, base):
+        up = parent(f.parent)
+        linked = safefs.is_link(f)
+        target = safefs.real(f) if linked or up is None else up / f.name
+        if not _may_read(ws, target):
+            # one entry per link: a whole linked folder counts once
+            d = f.parent
+            while d != ws.root and d != d.parent and not safefs.is_link(d):
+                d = d.parent
+            skipped.add(f if linked or d == ws.root else d)
+        elif target.is_file():
+            yield f, target, linked or target != f
+        elif linked and not target.exists():
+            skipped.add(f)
+
+
 def t_glob(ws, pattern):
     pats = {pattern}
     if pattern.startswith("**/"):
         pats.add(pattern[3:])
-    matches = []
-    for f in iter_files(ws, ws.root):
+    matches, skipped = [], set()
+    for f, _target, _linked in safe_files(ws, ws.root, skipped):
         rel = f.relative_to(ws.root).as_posix()
         if any(fnmatch.fnmatch(rel, x) or fnmatch.fnmatch(f.name, x) for x in pats):
             matches.append(rel)
-    return "\n".join(sorted(matches)[:500]) or "No matches"
+    return ("\n".join(sorted(matches)[:500]) or "No matches") + _skip_note(len(skipped))
 
 
 def t_grep(ws, pattern, path=".", glob=None):
@@ -112,20 +179,29 @@ def t_grep(ws, pattern, path=".", glob=None):
     except re.error as e:
         raise ToolError(f"Bad regex: {e}")
     base = ws.safe_path(path)
-    files = [base] if base.is_file() else iter_files(ws, base)
-    out = []
-    for f in files:
+    skipped, denied, out = set(), 0, []
+    single = base.is_file()
+    files = [(base, base, False)] if single else safe_files(ws, base, skipped)
+
+    def done(text):
+        return text + _skip_note(len(skipped), denied)
+
+    for f, target, linked in files:
         if glob and not fnmatch.fnmatch(f.name, glob):
             continue
+        # (a file named as `path` was already checked against the rules by the permission manager)
+        if not single and ws.read_block and ws.read_block("grep", (f, target), linked):
+            denied += 1
+            continue
         try:
-            for n, line in enumerate(textio.decode_bytes(f.read_bytes())[0].splitlines(), 1):
+            for n, line in enumerate(textio.decode_bytes(target.read_bytes())[0].splitlines(), 1):
                 if rx.search(line):
                     out.append(f"{ws.rel(f)}:{n}: {line.strip()[:200]}")
                     if len(out) >= 300:
-                        return "\n".join(out) + "\n[truncated at 300 matches]"
+                        return done("\n".join(out) + "\n[truncated at 300 matches]")
         except (ToolError, OSError):      # real binaries and unreadable files are skipped; UTF-16/BOM/cp1252 text is searched
             continue
-    return "\n".join(out) or "No matches"
+    return done("\n".join(out) or "No matches")
 
 
 # -- writing ----------------------------------------------------------------------------

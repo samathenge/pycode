@@ -24,7 +24,7 @@ import unicodedata
 from collections import namedtuple
 from pathlib import Path
 
-from . import config, frontmatter, settings, textio
+from . import config, frontmatter, safefs, settings, textio
 from .permissions import parse_rule
 
 MAX_FILES = 500
@@ -105,6 +105,11 @@ def discover(root, builtins=()):
         except OSError:
             continue
         seen_here = {}
+        if scope == "project":
+            outside = [p for p in files if not safefs.readable(p, root)]
+            if outside:
+                _warn_once(warnings, f"{directory.parent.name}/{directory.name}: skipped {len(outside)} file(s) that link outside the project.")
+                files = [p for p in files if p not in outside]
         for path in files:
             rel = path.relative_to(directory).with_suffix("")
             if len(rel.parts) > 4:

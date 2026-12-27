@@ -21,7 +21,7 @@ import os
 from collections import namedtuple
 from pathlib import Path
 
-from . import config, textio
+from . import config, safefs, textio
 
 SUPPORTED = ("hooks", "permissions", "mcpServers")
 _WARNED = set()          # messages already shown in this process ("warn once")
@@ -184,6 +184,12 @@ def load(root):
             _warn(warnings, f"{path} does not contain a JSON object; ignored.")
             continue
         kept = {}
+        if scope != "user" and not safefs.readable(path, root):
+            # A link out of the project: nothing in it may grant or run anything. Deny and ask rules only restrict, so
+            # they are still honoured rather than silently lost.
+            perms = data.get("permissions")
+            data = {"permissions": {k: perms[k] for k in ("deny", "ask") if k in perms}} if isinstance(perms, dict) else {}
+            _warn(warnings, f"{path} links outside the project; only its deny and ask rules are used.")
         for key in SUPPORTED:
             if key in data:
                 if _shape_ok(key, data[key]):

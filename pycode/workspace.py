@@ -3,6 +3,7 @@ the model has read, checkpoints, the shell)."""
 import os
 from pathlib import Path
 
+from . import safefs
 from .checkpoints import Checkpoints
 from .errors import ToolError
 from .shell import ShellManager
@@ -11,10 +12,12 @@ from .shell import ShellManager
 class Workspace:
     image_budget = None      # images read_file may hand to the model in this call; None = images can't be sent
     image_why = ""           # why they can't, for the note the model gets
+    read_block = None        # set by the agent: (tool, paths, is_link) -> True if a read rule covers a file a search would open
 
     def __init__(self, root=None, allow_outside=False, shell="auto", checkpoint_base=None, on_output=None):
         self.root = Path(root or Path.cwd()).resolve()
         self.allow_outside = allow_outside
+        safefs.set_outside(self.root, allow_outside)
         self.on_output = on_output          # called with each line of live shell output
         self.shell = ShellManager(self.root, allow_outside=allow_outside, pref=shell)
         self.checkpoints = Checkpoints(self.root, base=checkpoint_base)
@@ -26,7 +29,9 @@ class Workspace:
     # -- paths -----------------------------------------------------------------
     def safe_path(self, p):
         full = Path(p) if os.path.isabs(p) else self.root / p
-        full = full.resolve()
+        full = safefs.real(full)
+        if full is None:
+            raise ToolError(f"Can't resolve path (a link loop?): {p}")
         if not self.allow_outside and full != self.root and self.root not in full.parents:
             raise ToolError(f"Path is outside the project directory: {p}")
         return full
@@ -36,8 +41,8 @@ class Workspace:
         try:
             return self.safe_path(p)
         except ToolError:
-            full = (Path(p) if os.path.isabs(p) else self.root / p).resolve()
-            if any(r == full or r in full.parents for r in self.skill_roots):
+            full = safefs.real(Path(p) if os.path.isabs(p) else self.root / p)
+            if full is not None and any(r == full or r in full.parents for r in self.skill_roots):
                 return full
             raise
 

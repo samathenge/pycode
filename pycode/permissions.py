@@ -9,9 +9,11 @@ Precedence: deny beats allow beats ask. Rules live in three places: this session
 """
 import fnmatch
 import json
+import os
 import re
+from pathlib import Path
 
-from . import config, interpreter, nested, settings, web
+from . import config, interpreter, nested, safefs, settings, web
 
 ALIASES = {"bash": "bash", "shell": "bash", "edit": "edit_file", "write": "write_file", "read": "read_file",
            "delete": "delete_file", "edit_file": "edit_file", "write_file": "write_file",
@@ -590,6 +592,7 @@ def rule_matches(rule, name, args, extended=True, shell=None):
 
 
 _KINDS = ("allow", "deny", "ask")
+_PATH_TOOLS = {"read_file", "write_file", "edit_file", "notebook_edit", "delete_file", "grep", "list_dir"}
 
 
 class PermissionManager:
@@ -665,6 +668,8 @@ class PermissionManager:
             self.reload()
             was_trusted = self.project_trusted          # also true when the project had no project-level allow rules yet
             path = self._file_for(scope)
+            if not safefs.readable(path, self.root):
+                return f"{path} links outside the project; pycode will not read or write it."
             data = config.load_json(path)
             lst = data.setdefault("permissions", {}).setdefault(kind, [])
             if rule not in lst:
@@ -708,6 +713,8 @@ class PermissionManager:
                 found = True
         for scope in ("project", "local", "user"):
             path = config.CONFIG_PATH if scope == "user" else self._file_for(scope)
+            if scope != "user" and not safefs.readable(path, self.root):
+                continue
             data = config.load_config() if scope == "user" else config.load_json(path)
             perms = data.get("permissions", {})
             changed = False
@@ -759,13 +766,42 @@ class PermissionManager:
         """'deny'; 'prompt' (an ask rule matches: always ask, even if an allow rule or the mode would let it through);
         'allow'; or 'ask' (no rule applies, so the mode decides). Precedence: deny > ask > allow."""
         target = _target(name, args)
-        if self._hit("deny", name, target):
+        forms = [target]
+        if name in _PATH_TOOLS and args.get("path"):
+            forms += self._path_forms(str(args["path"]))
+        if any(self._hit("deny", name, t) for t in forms):
             return "deny"
-        if self._hit("ask", name, target):
+        if any(self._hit("ask", name, t) for t in forms):
             return "prompt"
         if self._allowed(name, target):
             return "allow"
         return "ask"
+
+    def _path_forms(self, path):
+        """Other spellings a deny or ask rule must see: the name tidied up, and where it really leads (a link's target),
+        each relative to the project when inside it."""
+        root = safefs.real(self.root) or Path(self.root)
+        full = path if os.path.isabs(path) else os.path.join(str(root), path)
+        out = []
+        for p in (Path(os.path.normpath(full)), safefs.real(full)):
+            if p is None:
+                continue
+            try:
+                out.append(p.relative_to(root).as_posix())
+            except ValueError:
+                out.append(p.as_posix())
+        return out
+
+    def read_blocked(self, tool, paths, is_link):
+        """Must a search of the project leave this file out? `paths` are its name and where it really leads. A deny rule
+        with a pattern for read_file or the searching tool covers either; for a link, an ask rule does too (a search
+        can't ask about one file in the middle)."""
+        kinds = ("deny", "ask") if is_link else ("deny",)
+        rules = [pat for k in kinds for t, pat in self._all(k) if pat is not None and t in ("read_file", tool)]
+        if not rules:
+            return False
+        forms = [f for p in paths for f in self._path_forms(str(p))]
+        return any(_match(pat, f) for pat in rules for f in forms)
 
     def _hit(self, kind, tool, target):
         """Does any rule of this kind (deny or ask) match? For bash, any segment of a compound command matching is enough."""

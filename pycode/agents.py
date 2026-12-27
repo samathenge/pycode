@@ -21,7 +21,7 @@ import re
 from collections import namedtuple
 from pathlib import Path
 
-from . import commands, config, frontmatter, permissions, settings, textio
+from . import commands, config, frontmatter, permissions, safefs, settings, textio
 from . import tools as T
 
 READONLY_TOOLS = ("read_file", "list_dir", "glob", "grep")
@@ -123,6 +123,11 @@ def discover(root):
         except OSError:
             continue
         seen_here = {}
+        if scope == "project":
+            outside = [p for p in files if not safefs.readable(p, root)]
+            if outside:
+                _warn_once(warnings, f"{directory.parent.name}/{directory.name}: skipped {len(outside)} file(s) that link outside the project.")
+                files = [p for p in files if p not in outside]
         for path in files:
             label = _label(path, scope, origin, root)
             try:
