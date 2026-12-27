@@ -21,6 +21,24 @@ def is_link(p):
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
 
 
+def is_name_link(p):
+    """A symlink or junction: a name that stands for another place. Unlike is_link, not other reparse points (such as a
+    OneDrive file that is only online), which are the file itself."""
+    try:
+        st = os.lstat(p)
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == 0xA0000003      # IO_REPARSE_TAG_MOUNT_POINT
+
+
+def moved(p):
+    """For a path that was fully resolved earlier: is it, or a folder above it, now a link leading somewhere else?"""
+    if is_name_link(p):
+        return True
+    parent = real(Path(p).parent)
+    return parent is None or os.path.normcase(str(parent)) != os.path.normcase(str(Path(p).parent))
+
+
 def real(p):
     """The fully resolved path, or None for a link loop or a path that can't be resolved. A broken link resolves to the
     missing target."""

@@ -20,7 +20,7 @@ ALIASES = {"bash": "bash", "shell": "bash", "edit": "edit_file", "write": "write
            "read_file": "read_file", "delete_file": "delete_file", "grep": "grep", "glob": "glob",
            "list_dir": "list_dir", "ls": "list_dir", "bash_output": "bash_output", "bash_kill": "bash_kill",
            "todo_write": "todo_write", "webfetch": "web_fetch", "web_fetch": "web_fetch", "websearch": "web_search",
-           "web_search": "web_search", "skill": "skill", "notebook_edit": "notebook_edit", "notebookedit": "notebook_edit"}
+           "web_search": "web_search", "transcribe": "transcribe", "skill": "skill", "notebook_edit": "notebook_edit", "notebookedit": "notebook_edit"}
 
 _COMPLEX = re.compile(r"\$\(|`|<|>|\n|\r")
 _SUBCOMMAND_TOOLS = {"git", "npm", "npx", "pnpm", "yarn", "pip", "pip3", "docker", "cargo", "go", "kubectl", "make", "uv", "poetry", "gh", "dotnet",
@@ -658,6 +658,8 @@ class PermissionManager:
             return "kind must be allow, deny or ask"
         if not parse_rule(rule):
             return f"Not a valid rule: {rule!r}. Examples: bash(git status*), edit_file, write_file(src/*)"
+        if kind == "allow" and scope in ("project", "local") and parse_rule(rule)[0] == "transcribe":
+            return "Project settings can't allow uploads. Use /allow transcribe (this session) or add it with the scope 'user'."
         if scope == "session":
             lst = self.session[kind]
             if rule not in lst:
@@ -774,6 +776,20 @@ class PermissionManager:
         if any(self._hit("ask", name, t) for t in forms):
             return "prompt"
         if self._allowed(name, target):
+            return "allow"
+        return "ask"
+
+    def upload_check(self, paths):
+        """Uploading a media file for transcription: 'deny', 'prompt', 'allow' or 'ask'. Deny and ask rules for transcribe
+        and read_file apply from every file. Only the user's own transcribe rules (this session, or the user config)
+        allow: not a project's settings, a command's or skill's allowed-tools, or the mode."""
+        forms = [f for p in paths for f in self._path_forms(str(p))]
+        for kind, verdict in (("deny", "deny"), ("ask", "prompt")):
+            if any(self._hit(kind, tool, f) for tool in ("transcribe", "read_file") for f in forms):
+                return verdict
+        rules = [parse_rule(r) for d in (self.session, self.stored["user"]) for r in d["allow"]]
+        pats = [pat for tool, pat in filter(None, rules) if tool == "transcribe"]
+        if None in pats or (pats and all(any(_match(p, f) for p in pats) for f in forms)):
             return "allow"
         return "ask"
 

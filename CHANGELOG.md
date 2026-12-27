@@ -5,6 +5,14 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Added
+- `read_file` and `@file` read audio and video (mp3, wav, m4a, ogg, flac, mp4, mkv, mov, webm): details with `ffprobe`, a few timestamped video frames with `ffmpeg`, and a `time` range. Both tools are used only if already installed.
+- Optional speech transcription through an OpenAI-compatible endpoint, set up in the user config only. Asks before the first upload; new `transcribe` permission rule.
+
+### Fixed
+- `/undo` no longer writes or removes through a file or folder that has since become a link or junction.
+- `delete_file` on a link removes the link, not its target.
+
 ## [0.4.0b24]
 
 ### Security

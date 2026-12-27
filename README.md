@@ -283,7 +283,7 @@ In plan mode the model can only read and search. When it has a plan it calls `ex
 
 ### Undo
 
-Before `write_file`/`edit_file`/`notebook_edit` changes a file, a backup is saved under `~/.pycode/checkpoints/`. `/undo` rolls back everything the last prompt changed (files it created go to the Recycle Bin/Trash); `/checkpoints` lists them. Changes made by shell commands are **not** tracked. Backups older than 14 days are removed.
+Before `write_file`/`edit_file`/`notebook_edit` changes a file, a backup is saved under `~/.pycode/checkpoints/`. `/undo` rolls back everything the last prompt changed (files it created go to the Recycle Bin/Trash); `/checkpoints` lists them. A file that has since become a link or junction (or sits under a folder that has) is left alone, and you are told where its backup is. Changes made by shell commands are **not** tracked. Backups older than 14 days are removed.
 
 ### Shell
 
@@ -291,7 +291,7 @@ Before `write_file`/`edit_file`/`notebook_edit` changes a file, a backup is save
 
 ### Deleting files is safe
 
-The model deletes files with `delete_file`, which **moves them to the Recycle Bin (Trash on macOS/Linux)** so you can restore them. It asks for your approval first, and it never falls back to permanent deletion: if the move fails, nothing is deleted. Shell commands that look like permanent deletes (`rm`, `del`, `rmdir`, `Remove-Item`, `shutil.rmtree`, `find -delete`, `git clean`) are blocked and the model is told to use `delete_file`. That check is best-effort, so keep reviewing commands in `ask` mode. To allow shell deletes anyway, set `"allow_shell_delete": true` in the config file.
+The model deletes files with `delete_file`, which **moves them to the Recycle Bin (Trash on macOS/Linux)** so you can restore them. It asks for your approval first, and it never falls back to permanent deletion: if the move fails, nothing is deleted. For a symlink or junction, only the link itself is removed (not via the Recycle Bin); its target is never touched. Shell commands that look like permanent deletes (`rm`, `del`, `rmdir`, `Remove-Item`, `shutil.rmtree`, `find -delete`, `git clean`) are blocked and the model is told to use `delete_file`. That check is best-effort, so keep reviewing commands in `ask` mode. To allow shell deletes anyway, set `"allow_shell_delete": true` in the config file.
 
 File tools are restricted to the project directory (override with `--allow-outside`). `bash` is **not** sandboxed, so review commands in `ask` mode.
 
@@ -343,6 +343,22 @@ looks invented, check it, and switch to a model that can view images.
 - A damaged, oversized or surplus image that the provider refuses is removed, so the chat stays usable. An unexplained refusal of a request with images is retried once without them.
 - Paths must be inside the project unless you started pycode with `--allow-outside`.
 - Saved sessions, `/log` and `--debug` never hold image data. A resumed session does not re-send images.
+
+### Audio and video
+
+`read_file` and `@file` accept mp3, wav, m4a, ogg, flac, mp4, mkv, mov and webm. pycode uses `ffmpeg` and `ffprobe` only if they are already on your `PATH` (never from the project or current folder) and never installs them (Windows: `winget install Gyan.FFmpeg`; Debian/Ubuntu: `sudo apt install ffmpeg`).
+
+- You get the duration, streams, codecs, resolution and size.
+- For video, when the model can view images, up to 5 frames labelled with timestamps are sent to your provider. The model can ask for another range with `time`, e.g. `1:30-2:00`.
+- Speech is transcribed only if you set it up in `~/.pycode/config.json` (project files can't):
+
+```json
+"transcription": {"provider": "openai", "model": "whisper-1"}
+```
+
+or `{"base_url": "https://host/v1", "model": "...", "api_key": "..."}` for any OpenAI-compatible server. pycode asks before the first upload in a conversation and names the destination. Nothing is uploaded in plan mode, or in `-p` without a `transcribe` allow rule in your user config. `/allow transcribe` allows it for this session; `deny` rules for `transcribe` or `read_file` block it; a project's allow rules don't count. Long audio is sent in 10-minute parts, up to 2 hours per call.
+
+The format is checked from the file's contents, and ffmpeg is restricted to that one format and the named local file, so a playlist renamed to `.mp4` is refused. Frames and audio are not saved in chats; transcripts are. To convert or cut files, ask for it: the model uses `ffmpeg` in the shell, with the usual approval.
 
 ### PDF, notebooks and Office files
 

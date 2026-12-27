@@ -6,7 +6,7 @@ import platform
 import re
 from pathlib import Path
 
-from . import gitinfo, images, interpreter, notebook, richfiles, safefs, textio, ui, web, websearch
+from . import gitinfo, images, interpreter, media, notebook, richfiles, safefs, textio, ui, web, websearch
 from . import todos as todolist
 from .errors import ToolError
 from .ui import escape
@@ -38,10 +38,15 @@ def _with_image(ws, p, desc):
     return images.ToolText(f"{desc} The image is attached; if you cannot see it, say so instead of guessing.", [img])
 
 
-def t_read_file(ws, path, offset=1, limit=2000, pages=None):
+def t_read_file(ws, path, offset=1, limit=2000, pages=None, time=None):
     p = ws.safe_read_path(path)
     if not p.is_file():
         raise ToolError(f"Not a file: {path}")
+    if media.is_media(p):
+        gate = ws.upload_gate
+        text, imgs = media.read(p, ws.rel(p), time, root=ws.root, image_budget=ws.image_budget, why=ws.image_why,
+                                gate=(lambda real: gate(real, path)) if gate else None, progress=ws.progress)
+        return images.ToolText(text, imgs) if imgs else text
     if richfiles.is_rich(p):
         r = richfiles.read_rich(p, pages, root=ws.root, image_budget=ws.image_budget, why=ws.image_why)
         if richfiles.kind_of(p) == "ipynb":
@@ -296,8 +301,36 @@ def t_notebook_edit(ws, path, cell, mode="replace", source=None, cell_type=None)
     return f"{path}: {message}"
 
 
+def _named_link(ws, path):
+    """Where the link itself is, if `path` names a symlink or junction (resolving the folders above it), else None."""
+    full = Path(path) if os.path.isabs(path) else ws.root / path
+    if full.name in ("", "..") or not safefs.is_name_link(full):
+        return None
+    return ws.safe_path(str(full.parent)) / full.name
+
+
+def _remove_link(ws, link, path):
+    """Remove only the link. unlink/rmdir never touch what it points to (send2trash might, for a junction)."""
+    try:
+        target = os.readlink(link).removeprefix("\\\\?\\")
+    except OSError:
+        target = "?"
+    try:
+        try:
+            os.unlink(link)
+        except OSError:
+            os.rmdir(link)          # a Windows junction or folder link
+    except OSError as e:
+        raise ToolError(f"Could not remove the link {path} ({type(e).__name__}: {e}). Nothing was deleted.")
+    ws.forget(link)
+    return f"Removed the link {path} (not moved to the {BIN_NAME}). Its target, {target}, was not touched."
+
+
 def t_delete_file(ws, path):
-    """Move a file or folder to the Recycle Bin / Trash. Never deletes permanently."""
+    """Move a file or folder to the Recycle Bin / Trash, never deleting permanently. A link is removed by itself."""
+    link = _named_link(ws, path)
+    if link is not None:
+        return _remove_link(ws, link, path)
     p = ws.safe_path(path)
     if p == ws.root:
         raise ToolError("Refusing to delete the project folder itself.")
@@ -402,10 +435,12 @@ TOOLS = {
     "read_file": (t_read_file, _fn("read_file", "Read a text file with line numbers. You must read a file before editing or overwriting it. "
                   "Also reads PDF, Jupyter notebook (.ipynb), Word (.docx/.doc), Excel (.xlsx/.xls) and PowerPoint (.pptx/.ppt) files as extracted text (read-only; "
                   "edit_file/write_file cannot change them; use notebook_edit for notebook cells). For an image, or a PDF page with no text (a scan), "
-                  "you are sent the picture when the model can view images (at most 5 PDF pages as pictures per call).",
+                  "you are sent the picture when the model can view images (at most 5 PDF pages as pictures per call). For audio and video: "
+                  "details, a few video frames, and a transcript if the user set one up.",
                   {"path": S, "offset": {"type": "integer", "description": "1-based start line"},
                    "limit": {"type": "integer", "description": "max lines (default 2000)"},
-                   "pages": {"type": "string", "description": "PDF pages, notebook cells or slides to read, e.g. \"3\", \"1-5\" or \"6-\" (1-based); at most 20 PDF pages per call"}}, ["path"])),
+                   "pages": {"type": "string", "description": "PDF pages, notebook cells or slides to read, e.g. \"3\", \"1-5\" or \"6-\" (1-based); at most 20 PDF pages per call"},
+                   "time": {"type": "string", "description": "audio/video: the range to look at and transcribe, e.g. \"1:30-2:00\", \"90-\" or \"90\""}}, ["path"])),
     "write_file": (t_write_file, _fn("write_file", "Create a file or fully overwrite one. An existing file must have been read first.",
                    {"path": S, "content": S}, ["path", "content"])),
     "edit_file": (t_edit_file, _fn("edit_file", "Replace an exact string in a file. old_string must be unique unless replace_all is true. The file must have been read first.",
@@ -431,7 +466,7 @@ TOOLS = {
     "bash_output": (t_bash_output, _fn("bash_output", "Read new output from a background job started with bash(background=true).",
                     {"job_id": S}, ["job_id"])),
     "bash_kill": (t_bash_kill, _fn("bash_kill", "Stop a background job.", {"job_id": S}, ["job_id"])),
-    "delete_file": (t_delete_file, _fn("delete_file", f"Delete a file or folder by moving it to the {BIN_NAME} so it can be restored. Always use this instead of rm/del/Remove-Item.",
+    "delete_file": (t_delete_file, _fn("delete_file", f"Delete a file or folder by moving it to the {BIN_NAME} so it can be restored. Always use this instead of rm/del/Remove-Item. For a link or junction, only the link is removed.",
                     {"path": S}, ["path"])),
     "todo_write": (t_todo_write, _fn("todo_write",
                    "Create or update your to-do list for the current task. Send the FULL list every time: a list of "
@@ -528,6 +563,10 @@ def preview(ws, name, args):
         return
     if name == "delete_file":
         try:
+            if _named_link(ws, args["path"]) is not None:
+                c.print(style.boxed(f"Remove this link only (its target is not touched):\n{escape(str(args['path']))}",
+                                    title="delete_file", border_style="red", tool=name))
+                return
             p = ws.safe_path(args["path"])
             what = f"folder ({sum(len(f) for _, _, f in os.walk(p))} files inside)" if p.is_dir() else "file"
         except (ToolError, KeyError):

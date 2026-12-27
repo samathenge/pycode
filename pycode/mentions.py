@@ -6,7 +6,7 @@ path at all (a bare `@property` or `@someone` is silently ignored).
 """
 import re
 
-from . import images, richfiles, textio, vision as vision_mod
+from . import images, media, richfiles, textio, vision as vision_mod
 from .errors import ToolError
 from .tools import t_list_dir
 
@@ -105,6 +105,18 @@ def expand_ex(ws, text, vision=False, why=""):
                 warnings.append(f"@{used}: {img.note}.")
             imgs.append(img)
             attached_files += 1
+            continue
+        if not p.is_dir() and media.is_media(p):
+            gate = ws.upload_gate
+            try:
+                body, frames = media.read(p, name, root=ws.root, why=why,
+                                          image_budget=vision_mod.MAX_LIVE - len(imgs) if vision else None,
+                                          gate=(lambda real: gate(real, used)) if gate else None, progress=ws.progress)
+            except (ToolError, OSError) as e:
+                warnings.append(f"@{used}: {e}; not included.")
+                continue
+            blocks.append(f"--- {name} ---\n{body}\n--- end {name} ---")
+            imgs += frames
             continue
         if not p.is_dir() and richfiles.is_rich(p):
             try:

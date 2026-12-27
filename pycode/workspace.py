@@ -12,6 +12,8 @@ from .shell import ShellManager
 class Workspace:
     image_budget = None      # images read_file may hand to the model in this call; None = images can't be sent
     image_why = ""           # why they can't, for the note the model gets
+    upload_gate = None       # set by the agent for one call: (path, asked_for) -> (transcription settings or None, why)
+    progress = None          # set by the agent: show a line about a long step
     read_block = None        # set by the agent: (tool, paths, is_link) -> True if a read rule covers a file a search would open
 
     def __init__(self, root=None, allow_outside=False, shell="auto", checkpoint_base=None, on_output=None):

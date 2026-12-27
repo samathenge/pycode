@@ -10,12 +10,13 @@ one back (the backups themselves are on disk either way).
 """
 import hashlib
 import json
+import os
 import shutil
 import time
 import uuid
 from pathlib import Path
 
-from . import config
+from . import config, safefs
 
 MANIFEST = "turns.json"
 
@@ -140,6 +141,10 @@ class Checkpoints:
         for path, backup in reversed(list(turn["files"].items())):
             rel = self._rel(path)
             try:
+                if safefs.moved(path) and (backup is not None or os.path.lexists(path)):
+                    kept = f" The earlier content is in {backup}." if backup is not None else ""
+                    msgs.append(f"did NOT change {rel}: it, or a folder above it, is now a link or junction.{kept}")
+                    continue
                 if backup is None:
                     if path.exists():
                         try:

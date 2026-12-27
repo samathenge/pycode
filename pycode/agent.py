@@ -13,7 +13,7 @@ import openai
 from . import context as ctx
 from . import agents as agents_mod
 from . import config, sessions
-from . import gitinfo, interpreter, memory, mentions, metrics, promptcache, skills
+from . import gitinfo, interpreter, media, memory, mentions, metrics, promptcache, skills, transcribe
 from . import todos as todos_mod
 from . import vision as vision_mod
 from . import tools as T
@@ -260,6 +260,8 @@ class Agent:
         self.ws, self.perms = ws, perms
         ws.read_block = perms.read_blocked      # searches ask the read rules about each file
         perms.shell = ws.shell.spec.name
+        ws.progress = self._progress
+        self.uploads_ok = set()             # transcription destinations the user approved in this conversation
         self.mode = mode
         self.window = int(window)
         self.window_source = window_source   # flag | provider config | config | server | command | assumed
@@ -629,6 +631,58 @@ class Agent:
             return False, "The user denied this action."
         return False, f"The user denied this action and said: {ans}"
 
+    # -- uploading audio for transcription -----------------------------------------------------
+    def upload_gate(self, path, asked_for=None):
+        """(transcription settings, "") if this file's audio may be uploaded now, else (None, why not). Asks the user
+        before the first upload to a destination in a conversation; never without someone to ask."""
+        cfg, problem = transcribe.settings()
+        if cfg is None:
+            return None, problem
+        if self.mode == "plan":
+            return None, "nothing is uploaded in plan mode."
+        verdict = self.perms.upload_check([p for p in (asked_for, path) if p])
+        if verdict == "deny":
+            return None, "blocked by a deny rule in the user's permission settings. Do not work around it."
+        top = getattr(self, "parent", self)
+        if verdict != "prompt" and (verdict == "allow" or cfg["url"] in top.uploads_ok):
+            return cfg, ""
+        refused = ("the user has not permitted uploading audio, and there is no way to ask here. They can allow it with "
+                   'the permission rule "transcribe" in ~/.pycode/config.json.')
+        if not top.can_ask or self.no_prompt or top.no_prompt:
+            return None, refused
+        name = vision_mod.safe_name(self.ws.rel(path))
+        try:
+            ans = ui.console.input(f"[bold yellow]Upload the audio of {escape(name)} to {escape(cfg['shown'])} "
+                                   f"(model {escape(cfg['model'])}) for transcription? \\[y/N] (yes covers this "
+                                   f"destination for this conversation): [/]").strip().lower()
+        except EOFError:
+            return None, refused
+        if ans not in ("y", "yes"):
+            return None, "the user declined the upload. Do not retry it."
+        top.uploads_ok.add(cfg["url"])
+        return cfg, ""
+
+    def _ready_upload(self, name, args):
+        """Settle the upload question for a read_file call before its spinner starts."""
+        self.ws.upload_gate = None
+        if name != "read_file" or not media.is_media(str(args.get("path", ""))):
+            return
+        try:
+            path = self.ws.safe_read_path(str(args["path"]))
+            if not path.is_file():
+                return
+        except (ToolError, OSError, ValueError):
+            return
+        if transcribe.settings()[0] is not None and not media.has_audio(path, self.ws.root):
+            return                  # nothing to upload, so nothing to ask
+        answer = self.upload_gate(path, str(args["path"]))
+        self.ws.upload_gate = lambda *_: answer
+
+    def _progress(self, message):
+        """A line about a long step. Nothing in -p, pipes and JSON output."""
+        if not self.no_prompt and render.terminal_ok(ui.console):
+            ui.console.print(f"[dim]{escape(message)}[/]", highlight=False)
+
     def _plan_approval(self, plan):
         from rich.markdown import Markdown
         from rich.panel import Panel
@@ -773,6 +827,7 @@ class Agent:
         ok, reason = self.approve(name, args, hook_decision)
         if not ok:
             return reason
+        self._ready_upload(name, args)
         started = time.monotonic()
         why = self.no_images_reason()
         self.ws.image_budget = None if why else max(0, vision_mod.MAX_LIVE - vision_mod.pending(self.messages))
@@ -807,7 +862,7 @@ class Agent:
         except Exception as e:  # keep the loop alive on any tool failure
             result = f"Error: {type(e).__name__}: {e}"
         finally:
-            self.ws.image_budget, self.ws.image_why = None, ""
+            self.ws.image_budget, self.ws.image_why, self.ws.upload_gate = None, "", None
         self._tool_images = getattr(result, "images", [])
         result = str(result)
         self._ran_for = time.monotonic() - started
@@ -859,6 +914,7 @@ class Agent:
         self.messages = [{"role": "system", "content": build_system_prompt(self.ws)}]
         self.calib, self.last_prompt_tokens = 1.0, None
         self.ws.todos = []
+        self.uploads_ok.clear()
         self.session_id, self.session_created, self.first_prompt = None, None, ""
 
     # -- saved sessions ---------------------------------------------------------------------
@@ -963,6 +1019,7 @@ class Agent:
         except ToolError:
             self.ws.todos = []
         self.execution_state = estate.normalize(data.get("execution_state"))
+        self.uploads_ok.clear()
         self.ws._known.clear()    # file reading state is not restored: the model must read before editing
         self.calib, self.last_prompt_tokens = 1.0, None
         self.session_id, self.session_created = info.id, data.get("created") or time.time()
@@ -1126,7 +1183,11 @@ class Agent:
         if not self.first_prompt:
             self.first_prompt = " ".join(user_text.split())[:200]
         why = self.no_images_reason()
-        expanded, warnings, imgs = mentions.expand_ex(self.ws, user_text, vision=not why, why=why)
+        self.ws.upload_gate = self.upload_gate
+        try:
+            expanded, warnings, imgs = mentions.expand_ex(self.ws, user_text, vision=not why, why=why)
+        finally:
+            self.ws.upload_gate = None
         for w in warnings:
             ui.console.print(f"[yellow]{escape(w)}[/]")
         if hook_context:
