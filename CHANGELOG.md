@@ -5,6 +5,8 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+## [0.4.0b25]
+
 ### Added
 - `read_file` and `@file` read audio and video (mp3, wav, m4a, ogg, flac, mp4, mkv, mov, webm): details with `ffprobe`, a few timestamped video frames with `ffmpeg`, and a `time` range. Both tools are used only if already installed.
 - Optional speech transcription through an OpenAI-compatible endpoint, set up in the user config only. Asks before the first upload; new `transcribe` permission rule.
