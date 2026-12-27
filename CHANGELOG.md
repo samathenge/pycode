@@ -5,6 +5,8 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+## [0.4.0b24]
+
 ### Security
 - Searching, listing, instruction files and project commands, agents, skills and settings no longer follow a symlink or junction out of the project (unless `--allow-outside`). Deny and ask rules also apply to a link's target.
 - `grep` now leaves out files that a `read_file` deny rule covers.
