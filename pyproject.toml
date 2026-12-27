@@ -57,7 +57,8 @@ scott = "pycode.cli:main"      # alias command: the same program as `pycode`
 packages = ["pycode"]
 
 [tool.setuptools.package-data]
-pycode = ["bundled_skills/*/SKILL.md", "bundled_skills/*/*.py"]
+pycode = ["bundled_skills/*/SKILL.md", "bundled_skills/*/*.py", "bundled_skills/*/*.md", "bundled_skills/*/LICENSE.txt",
+          "bundled_skills/*/references/*.md"]
 
 [tool.setuptools.dynamic]
 version = { attr = "pycode.__version__" }

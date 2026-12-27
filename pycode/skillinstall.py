@@ -302,6 +302,7 @@ def check_name(raw, kind="Archive"):
 class Tree:
     """The regular files of a source, by path relative to the repository (or local folder) root."""
     files = None
+    links = frozenset()                   # symlinks (and junctions): never read, followed or copied
     skipped_dirs = ()
 
     def names(self):
@@ -334,8 +335,9 @@ def _copy_stream(src, dest, declared, rel):
 
 
 class ZipTree(Tree):
-    def __init__(self, zf, files, comment=""):
+    def __init__(self, zf, files, comment="", links=()):
         self.zf, self.files, self.comment = zf, files, comment          # files: rel -> ZipInfo
+        self.links = frozenset(links)
 
     def size(self, rel):
         return self.files[rel].file_size
@@ -416,7 +418,8 @@ def open_zip(data):
         name = check_name(raw)
         mode = (i.external_attr >> 16) & 0xFFFF
         fmt = stat.S_IFMT(mode)
-        if fmt and fmt != (stat.S_IFDIR if is_dir else stat.S_IFREG):
+        is_link = fmt == stat.S_IFLNK and not is_dir       # refused later, and only if it is in the folder being installed
+        if fmt and not is_link and fmt != (stat.S_IFDIR if is_dir else stat.S_IFREG):
             _refuse(raw, "is a symlink or another kind of file that is not a plain file or folder")
         if i.flag_bits & 0x1:
             _refuse(raw, "is encrypted")
@@ -426,22 +429,43 @@ def open_zip(data):
         if key in seen:
             _refuse(raw, f"has the same name as '{_safe(seen[key])[:60]}' apart from letter case")
         seen[key] = name
-        entries.append((name, is_dir, i))
-    firsts = {n.split("/")[0] for n, _d, _i in entries}
-    strip = len(firsts) == 1 and all(("/" in n or d) for n, d, _i in entries)      # GitHub's single 'repo-ref/' folder
-    files = {}
-    for name, is_dir, info in entries:
+        entries.append((name, is_dir, is_link, i))
+    firsts = {n.split("/")[0] for n, _d, _l, _i in entries}
+    strip = len(firsts) == 1 and all(("/" in n or d) for n, d, _l, _i in entries)  # GitHub's single 'repo-ref/' folder
+    files, links = {}, []
+    for name, is_dir, is_link, info in entries:
         if is_dir:
             continue
         rel = name.split("/", 1)[1] if strip else name
-        if rel:
+        if not rel:
+            continue
+        if is_link:
+            links.append(rel)
+        else:
             files[rel] = info
     if not files:
         raise InstallError("The archive has no files in it.")
-    return ZipTree(zf, files, zf.comment.decode("ascii", "ignore").strip())
+    return ZipTree(zf, files, zf.comment.decode("ascii", "ignore").strip(), links)
 
 
 # -- finding skills ------------------------------------------------------------------------------------------------------
+def _link_in_the_way(tree, folder):
+    """A link that is `folder`, is above it or is inside it (compared ignoring letter case), or None."""
+    want = folder.casefold()
+    for link in sorted(tree.links):
+        cf = link.casefold()
+        if not want or cf == want or cf.startswith(want + "/") or want.startswith(cf + "/"):
+            return link
+    return None
+
+
+def _refuse_links(tree, folder):
+    bad = _link_in_the_way(tree, folder)
+    if bad:
+        raise InstallError(f"The skill folder is, or contains, a symlink or junction ('{_safe(bad)[:80]}'); refused. "
+                           f"Point at the folder that holds the real files.")
+
+
 def _md_of(names_cf, folder):
     key = (folder + "/SKILL.md" if folder else "SKILL.md").casefold()
     return names_cf.get(key)
@@ -458,6 +482,7 @@ def find_skills(tree, path, root_name, search=True):
             folder = folder.rsplit("/", 1)[0] if "/" in folder else ""
         md = _md_of(cf, folder)
         if md is None:
+            _refuse_links(tree, folder)          # say why, when the path or its SKILL.md is a link
             raise InstallError(f"'{_safe(path)[:100]}' has no SKILL.md in it.")
         folder = md.rsplit("/", 1)[0] if "/" in md else ""
         return [(folder, folder.rsplit("/", 1)[-1] if folder else root_name)]
@@ -545,10 +570,7 @@ def _trash(path):
 def extract_skill(tree, folder, dest):
     """Copy one skill folder out of `tree` into the new folder `dest`. Returns the number of files not copied (.git, node_modules...)."""
     prefix = folder + "/" if folder else ""
-    if isinstance(tree, LocalTree):
-        bad = sorted(l for l in tree.links if not folder or l == folder or l.startswith(prefix))
-        if bad:
-            raise InstallError(f"The folder contains a symlink or junction ('{_safe(bad[0])[:80]}'); refused. Copy the real files instead.")
+    _refuse_links(tree, folder)
     picks, skipped = [], 0
     for rel in tree.names():
         if prefix and not rel.startswith(prefix):

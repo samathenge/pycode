@@ -5,6 +5,9 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+- Four new bundled skills: `systematic-debugging`, `verification-before-completion`, `hallmark` (web/UI design) and `humanizer` (only when asked).
+- The `docx`, `xlsx`, `pptx` and `pdf` skills have more guidance and reference files read when needed. `pdf` now also covers watermarks, form filling, passwords and rendering a page.
+- `/skill install` no longer refuses a whole repository because of a symlink outside the requested skill folder. Links are never followed or extracted; a link in the skill folder is still refused.
 - Vision is now automatic (`/vision auto`, the new default): image files, `@image` and scanned PDF pages are sent to the model, which means they go to your provider; `/vision off` stops it. Uses the new dependency `pypdfium2`.
 
 ## [0.4.0b22]

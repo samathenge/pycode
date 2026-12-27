@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import sys
 import zipfile
@@ -704,12 +705,48 @@ def test_subagent_cannot_load_an_unapproved_project_skill_when_the_parent_cannot
 
 
 # -- bundled skills -------------------------------------------------------------------------------------------------------------------------
+ALL_BUNDLED = ["archives", "docx", "hallmark", "humanizer", "images", "pdf", "pptx", "systematic-debugging",
+               "verification-before-completion", "xlsx"]
+ADAPTED = {"docx": "Apache License", "xlsx": "Apache License", "pptx": "Apache License", "pdf": "Apache License",
+           "systematic-debugging": "Jesse Vincent", "verification-before-completion": "Jesse Vincent",
+           "hallmark": "Hallmark contributors", "humanizer": "Siqi Chen"}
+
+
+@pytest.mark.parametrize("name", sorted(ADAPTED))
+def test_adapted_skills_ship_their_licence_and_say_they_were_changed(name):
+    folder = skills.BUNDLED_DIR / name
+    assert ADAPTED[name] in (folder / "LICENSE.txt").read_text(encoding="utf-8")
+    assert "Changed for pycode" in (folder / "NOTICE.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ALL_BUNDLED)
+def test_bundled_skills_are_small_grant_nothing_and_point_at_real_files(name):
+    s = skills.discover("/nonexistent-root")[0][name]
+    files, truncated = skills.supporting_files(s)
+    assert Path(s.path).stat().st_size < 8000 and not truncated       # also fits the re-attach budget after compaction
+    assert s.allowed_rules == [] or not s.allowed_rules
+    assert s.mode is None and s.model_invocable and len(s.description) <= 90 and not s.when_to_use.count("\n")
+    rels = {f.rel for f in files}
+    for ref in re.findall(r"references/[\w-]+\.md", s.body):
+        assert ref in rels, ref
+    for rel in (r for r in rels if r.startswith("references/")):
+        assert rel in s.body, rel                                     # no orphan reference files
+    text = "".join(Path(f.path).read_text(encoding="utf-8") for f in files if f.rel.startswith("references/")) + s.body
+    text = re.sub(r"<!--.*?-->|\.claude", "", text)            # attribution comments; a folder `archives` protects
+    assert not re.search(r"(?i)claude|superpowers|subagent-driven|TOGETHER_API|npm install|pip install|skip (the )?approval", text)
+    if name != "archives":
+        assert not any(f.rel.endswith((".py", ".sh", ".mjs", ".js", ".ts")) for f in files)
+    if not s.arguments:
+        rendered = skills.render(s, "")
+        assert "{{" not in rendered and "ARGUMENTS" not in rendered
+
+
 def test_bundled_skills_are_present_valid_and_minimal():
     root = skills.BUNDLED_DIR
-    assert sorted(p.name for p in root.iterdir() if p.is_dir()) == ["archives", "docx", "images", "pdf", "pptx", "xlsx"]
+    assert sorted(p.name for p in root.iterdir() if p.is_dir()) == ALL_BUNDLED
     for name, lib in (("docx", "python-docx"), ("xlsx", "openpyxl"), ("pptx", "python-pptx")):
         folder = root / name
-        assert [p.name for p in folder.iterdir()] == ["SKILL.md"]
+        assert sorted(p.name for p in folder.iterdir()) == ["LICENSE.txt", "NOTICE.md", "SKILL.md", "references"]
         text = (folder / "SKILL.md").read_text(encoding="utf-8")
         assert f"{{{{REPAIR:{lib}}}}}" in text and "{{PYTHON}}" in text and "broken or partial" in text and "read_file" in text and "heredoc" in text
         assert "Never overwrite" in text and "PDF, notebook or Office files" in text

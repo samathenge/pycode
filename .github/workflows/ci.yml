@@ -72,7 +72,13 @@ jobs:
           import pathlib, pycode
           root = pathlib.Path(pycode.__file__).parent / "bundled_skills"
           found = sorted(p.parent.name for p in root.glob("*/SKILL.md"))
-          assert found == ["archives", "docx", "images", "pdf", "pptx", "xlsx"], found
+          assert found == ["archives", "docx", "hallmark", "humanizer", "images", "pdf", "pptx", "systematic-debugging",
+                           "verification-before-completion", "xlsx"], found
+          import os
+          src = pathlib.Path(os.environ["GITHUB_WORKSPACE"], "pycode", "bundled_skills")
+          missing = [str(p.relative_to(src)) for p in src.rglob("*")
+                     if p.is_file() and "__pycache__" not in p.parts and not (root / p.relative_to(src)).is_file()]
+          assert not missing, missing
           print("bundled skills present:", found)
           PY
       - name: The clean install can create and read each file type with nothing extra

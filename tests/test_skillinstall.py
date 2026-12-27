@@ -354,11 +354,49 @@ def test_backslash_nul_and_control_characters_are_refused():
         skillinstall.open_zip(zbytes({"a\u202eb.txt": "y"}, ""))              # a bidi override
 
 
-def test_symlinks_and_other_special_files_are_refused():
-    for mode, why in ((stat.S_IFLNK | 0o777, "symlink"), (stat.S_IFCHR | 0o666, "not a plain file"), (stat.S_IFIFO | 0o666, "not a plain file")):
+def test_other_special_files_are_refused_and_links_are_only_recorded():
+    tree = opens({"SKILL.md": "x", "link": "target"}, special={"link": {"mode": stat.S_IFLNK | 0o777}})
+    assert tree.links == {"link"} and tree.names() == ["SKILL.md"]
+    for mode, why in ((stat.S_IFCHR | 0o666, "not a plain file"), (stat.S_IFIFO | 0o666, "not a plain file")):
         with pytest.raises(skillinstall.InstallError, match="refused") as e:
             opens({"SKILL.md": "x", "link": "target"}, special={"link": {"mode": mode}})
         assert why in str(e.value)
+
+
+LINK = {"mode": stat.S_IFLNK | 0o777}
+
+
+@pytest.mark.parametrize("link", ["docs/latest", "skills/other", "skills/foobar", "AGENTS.md"])
+def test_a_link_outside_the_skill_folder_is_ignored_and_never_extracted(link, tmp_path):
+    tree = opens({"skills/foo/SKILL.md": "x", link: "../../etc/passwd"}, special={link: LINK}, top="repo-main")
+    skillinstall.extract_skill(tree, "skills/foo", tmp_path / "out")
+    assert [p.name for p in (tmp_path / "out").rglob("*")] == ["SKILL.md"]
+
+
+@pytest.mark.parametrize("link", ["skills/foo/a.md", "skills/foo/sub/dir", "skills/foo/node_modules/x", "skills/foo", "skills"])
+def test_a_link_in_or_above_the_skill_folder_is_refused(link, tmp_path):
+    tree = opens({"skills/foo/SKILL.md": "x", link: "elsewhere"}, special={link: LINK}, top="repo-main")
+    with pytest.raises(skillinstall.InstallError, match="symlink or junction"):
+        skillinstall.extract_skill(tree, "skills/foo", tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("path, entries", [
+    ("skills/foo", {"real/SKILL.md": "x", "skills/foo": "../real"}),                       # the folder is a link
+    ("skills/foo/bar", {"real/bar/SKILL.md": "x", "skills/foo": "../real"}),               # a parent is a link
+    ("skills/foo", {"skills/foo/a.md": "x", "skills/foo/SKILL.md": "../../SKILL.md"}),     # SKILL.md is a link
+])
+def test_a_requested_path_through_a_link_is_never_followed(path, entries):
+    linked = "skills/foo/SKILL.md" if "skills/foo/SKILL.md" in entries else "skills/foo"
+    tree = opens(entries, special={linked: LINK}, top="repo-main")
+    with pytest.raises(skillinstall.InstallError, match="symlink or junction"):
+        skillinstall.find_skills(tree, path, "repo")
+
+
+@pytest.mark.parametrize("name, extra", [("../x", {}), ("A", {"a": "y"})])
+def test_links_still_get_the_name_and_duplicate_checks(name, extra):
+    with pytest.raises(skillinstall.InstallError, match="refused"):
+        opens({"SKILL.md": "x", name: "t", **extra}, special={name: LINK})
 
 
 def test_case_insensitive_duplicates_encrypted_and_empty_archives():
