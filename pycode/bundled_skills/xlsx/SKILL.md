@@ -9,7 +9,7 @@ changes: Adapted from anthropics/skills and rewritten for pycode (see NOTICE.md)
 1. Run scripts with pycode's own Python: `{{PYTHON}}`. It has `openpyxl`, which `python` on PATH may not. Use it for file scripts
    only, never for the user's project. If `import openpyxl` fails under it, the install is broken or partial: tell the user and give
    them this, without running it: {{REPAIR:openpyxl}}
-2. Save the script with `write_file` (PowerShell has no heredocs, so never pipe code into Python), then run it with `bash`. New: `Workbook()`, `ws.append(row)`,
+2. Save the script with `write_file` in `.pycode/scratch/` (PowerShell has no heredocs, so never pipe code into Python), then run it with `bash`. New: `Workbook()`, `ws.append(row)`,
    `ws["B10"] = "=SUM(B2:B9)"`, number formats, column widths, `wb.save("name.xlsx")`. Existing: `load_workbook(path)`,
    then save under a new name.
 3. Check: `read_file` on the result shows sheets and cells. openpyxl does not calculate formulas, so formula cells may

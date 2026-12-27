@@ -180,9 +180,31 @@ def _commit(ws, p, new, layout):
     ws.mark_known(p)
 
 
+SCRATCH = (".pycode", "scratch")      # helper scripts the model writes to make a file; cleared after each turn
+
+
+def clear_scratch(ws):
+    """Move the helper scripts written this turn to the Recycle Bin / Trash. Only files that write_file newly
+    created in the scratch folder are touched. If that fails they stay where they are."""
+    made, ws.scratch_files = getattr(ws, "scratch_files", set()), set()
+    if not made:
+        return
+    try:
+        from send2trash import send2trash
+        for p in made:
+            if p.is_file() and not p.is_symlink():
+                send2trash(str(p))
+        ws.root.joinpath(*SCRATCH).rmdir()          # only succeeds when empty
+    except Exception:
+        pass
+
+
 def t_write_file(ws, path, content):
     p, old, new, layout = compute_write(ws, path, content)
+    created = not p.exists()
     _commit(ws, p, new, layout)
+    if created and p.parent == ws.root.joinpath(*SCRATCH):
+        ws.scratch_files = getattr(ws, "scratch_files", set()) | {p}
     return f"Wrote {len(new.splitlines())} lines to {path}"
 
 

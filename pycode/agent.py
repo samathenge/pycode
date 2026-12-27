@@ -96,7 +96,7 @@ You are not merely a conversational coding assistant. Through the tools you are 
 
 The environment above is authoritative: do not assume the machine, operating system, installed software or project structure differ from what the tools report. Paths are relative to the working directory.
 
-File scripts (making or converting files): run with `{file_python}`, pycode's own Python with the PDF, Office and image libraries. Use it for nothing else.
+File scripts (to make or convert files): save in .pycode/scratch/ (cleared after each turn; elsewhere only if the user wants the script), run with `{file_python}` (has PDF, Office, image libraries). Use it for nothing else.
 
 # 1. Core Behaviour
 
@@ -986,6 +986,7 @@ class Agent:
         try:
             self._run_turn(user_text)
         finally:
+            T.clear_scratch(self.ws)
             skills.end_turn(self)
             self._prev_turn_over = True
             self._record_metrics(user_text, time.monotonic() - started)

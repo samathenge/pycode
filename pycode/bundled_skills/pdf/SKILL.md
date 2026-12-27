@@ -12,7 +12,7 @@ source document (for example the .docx) if the user has it.
 1. Run scripts with pycode's own Python: `{{PYTHON}}`. It has `pypdf`, `reportlab` and `pypdfium2`, which `python` on PATH
    may not. Use it for file scripts only, never for the user's project. If an import fails under it, give the user the repair
    step without running it: {{REPAIR:pypdf}} (or the same for `reportlab` or `pypdfium2`).
-2. Save the script with `write_file` (PowerShell has no heredocs, so never pipe code into Python), then run it with `bash`.
+2. Save the script with `write_file` in `.pycode/scratch/` (PowerShell has no heredocs, so never pipe code into Python), then run it with `bash`.
 3. New PDF (reportlab): `SimpleDocTemplate` with `Paragraph`, `Spacer`, `Table`. Escape `&`, `<`, `>` in paragraph text.
    Built-in fonts cover Latin text only; register a TrueType font with `TTFont` for other scripts. Use `<sub>` and
    `<super>` tags, not Unicode sub or superscript characters.

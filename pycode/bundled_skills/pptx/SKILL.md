@@ -10,7 +10,7 @@ changes: Adapted from anthropics/skills and rewritten for pycode (see NOTICE.md)
    only, never for the user's project. If `import pptx` fails under it, the install is broken or partial: tell the user and give
    them this, without running it: {{REPAIR:python-pptx}}
 2. Plan first: the point of the deck, then one message per slide. A live talk needs few words; a deck read alone needs more.
-3. Save the script with `write_file` (PowerShell has no heredocs, so never pipe code into Python), then run it with `bash`. New: `Presentation()`,
+3. Save the script with `write_file` in `.pycode/scratch/` (PowerShell has no heredocs, so never pipe code into Python), then run it with `bash`. New: `Presentation()`,
    `prs.slides.add_slide(prs.slide_layouts[n])` (0 title, 1 title and content, 5 title only, 6 blank), fill placeholders,
    `prs.save("name.pptx")`. Existing deck: `Presentation(path)` and save under a new name.
 4. Check: `read_file` shows each slide's text. Make sure every planned slide is there, in order, with no empty placeholders.

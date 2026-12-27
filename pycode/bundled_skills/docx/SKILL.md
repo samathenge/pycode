@@ -9,7 +9,7 @@ changes: Adapted from anthropics/skills and rewritten for pycode (see NOTICE.md)
 1. Run scripts with pycode's own Python: `{{PYTHON}}`. It has `python-docx`, which `python` on PATH may not. Use it for file scripts
    only, never for the user's project. If `import docx` fails under it, the install is broken or partial: tell the user and give
    them this, without running it: {{REPAIR:python-docx}}
-2. Save the script with `write_file` (PowerShell has no heredocs, so never pipe code into Python), then run it with `bash`. New file: `Document()`, `add_heading`,
+2. Save the script with `write_file` in `.pycode/scratch/` (PowerShell has no heredocs, so never pipe code into Python), then run it with `bash`. New file: `Document()`, `add_heading`,
    `add_paragraph`, `add_table`, `save("name.docx")`. Existing file: `Document(path)`, change it, save under a new name.
 3. Check: `read_file` on the result shows its text. Compare it with the request, fix the script and rerun if needed.
 
