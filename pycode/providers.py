@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 from openai import OpenAI
 
-from . import config, ui
+from . import config, keyguard, ui
 
 # name: (base_url, api-key env var, default model). Models change often, so
 # override with --model or in the config file.
@@ -38,6 +38,7 @@ def is_local_url(url):
 
 def make_client(api_key, base_url, debug=False):
     """OpenAI client; with debug=True, print each request and response (secrets redacted)."""
+    keyguard.register(api_key)
     kwargs = {}
     if debug:
         try:
@@ -47,12 +48,12 @@ def make_client(api_key, base_url, debug=False):
                 lines = [f">> {req.method} {req.url}"]
                 for k, v in req.headers.items():
                     lines.append(f"   {k}: " + ("<redacted>" if k.lower() in ("authorization", "x-api-key", "api-key") else v))
-                ui.console.print("\n".join(lines), markup=False, highlight=False, style="dim")
+                ui.console.print(keyguard.redact("\n".join(lines)), markup=False, highlight=False, style="dim")
 
             def on_response(resp):
                 lines = [f"<< {resp.status_code} {resp.reason_phrase}"]
                 lines += [f"   {k}: {v}" for k, v in resp.headers.items()]
-                ui.console.print("\n".join(lines), markup=False, highlight=False, style="dim")
+                ui.console.print(keyguard.redact("\n".join(lines)), markup=False, highlight=False, style="dim")
 
             kwargs["http_client"] = DefaultHttpxClient(event_hooks={"request": [on_request], "response": [on_response]})
         except Exception as e:

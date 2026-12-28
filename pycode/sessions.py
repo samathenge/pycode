@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import config, images
+from . import config, images, keyguard
 from .config import write_json_private
 
 KEEP = 30                  # sessions kept per project; older ones are deleted
@@ -206,12 +206,13 @@ class SessionStore:
             if summary:
                 data["summary"] = summary
             tmp = target.with_suffix(".tmp")
-            write_json_private(tmp, data)
+            write_json_private(tmp, keyguard.redact_obj(data))
             os.replace(tmp, target)
 
     def _save(self, sid, messages, provider, model, todos, first_prompt, created, execution_state, title, summary):
         title = clamp(_clean_line(title), MAX_TITLE) or None if isinstance(title, str) else None
         summary = _clean_summary(summary)
+        first_prompt = keyguard.redact(first_prompt or "")       # before a title is cut from it
         previous = config.load_json(self.path(sid))
         if title is None and isinstance(previous.get("title"), str) and previous["title"].strip():
             title = _clean_line(previous["title"]) or None
@@ -227,7 +228,7 @@ class SessionStore:
             data["execution_state"] = execution_state
         target = self.path(sid)
         tmp = target.with_suffix(".tmp")
-        write_json_private(tmp, data)
+        write_json_private(tmp, keyguard.redact_obj(data))
         os.replace(tmp, target)
         self._prune()
 

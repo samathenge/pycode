@@ -17,6 +17,7 @@ import shutil
 from pathlib import Path
 
 from . import safefs
+from . import keyguard
 
 PY_EXT = {".py"}
 JS_EXT = {".js", ".mjs", ".cjs", ".jsx"}
@@ -283,6 +284,7 @@ def _project_check(add, run, unchecked, files, available, label, command, missin
 
 def _cap(text):
     text = str(text or "").strip()
+    text = keyguard.redact(text)             # before the cut
     return text if len(text) <= OUTPUT_CAP else text[:OUTPUT_CAP] + "\n[... output truncated ...]"
 
 

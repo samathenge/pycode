@@ -203,6 +203,7 @@ def _run(args, cfg, out, holder):
     # matches typing /auto. A --mode auto flag does not, as before.
     if saved_auto_quiet(args, cfg, out):
         agent.set_quiet(True)
+        ui.console.print("Auto on (saved default). Shell commands can read files outside the project and can use the network.", markup=False, highlight=False)
     if out is not None:
         agent.stream_output = False         # the reply goes to JSON, not to the screen
         agent.no_prompt = True

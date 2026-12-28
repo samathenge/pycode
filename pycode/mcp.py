@@ -24,6 +24,7 @@ import weakref
 from pathlib import Path
 
 from . import settings, shell, ui
+from . import keyguard
 from .errors import ToolError
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -96,6 +97,7 @@ def wrap(server, tool, body):
 
 
 def scrub(text, secrets):
+    text = keyguard.redact(str(text))
     for s in sorted(secrets, key=len, reverse=True):
         if len(s) >= 4:
             text = text.replace(s, "***")
@@ -654,6 +656,7 @@ def format_result(server, tool, result):
         except (TypeError, ValueError):
             pass
     text = "\n".join(parts) or "(no content)"
+    text = keyguard.redact(text)             # before the cut, so no half key is left
     if len(text) > RESULT_LIMIT:
         text = text[:RESULT_LIMIT] + f"\n[... {len(text) - RESULT_LIMIT} more characters not shown]"
     out = wrap(server, tool, text)

@@ -48,10 +48,12 @@ def _parse(data, wanted):
 
 def render(path, pages):
     """({page number: JPEG bytes}, problem or ""). Never raises except KeyboardInterrupt; the child never outlives the call."""
+    from . import keyguard       # here, not at the top: the child runs this file as a plain script
     script = os.path.abspath(__file__)
     try:
         child = subprocess.Popen([sys.executable, script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                 stderr=subprocess.DEVNULL, cwd=os.path.dirname(script))
+                                 stderr=subprocess.DEVNULL, cwd=os.path.dirname(script),
+                                 env=keyguard.child_env())
     except OSError as e:
         return {}, f"the renderer could not be started ({type(e).__name__})"
     problem = ""

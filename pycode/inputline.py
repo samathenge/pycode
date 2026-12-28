@@ -13,7 +13,7 @@ import time
 from itertools import islice
 from pathlib import Path
 
-from . import clipboard, commands, config, gitinfo, safefs, skills, ui, update_check
+from . import clipboard, commands, config, gitinfo, keyguard, safefs, skills, ui, update_check
 from . import style as style_mod
 from .clipboard import read_clipboard_text
 
@@ -44,6 +44,8 @@ def is_secret_line(line):
     """True if `line` must not be remembered (it may hold a key, a token, a password or an env assignment)."""
     s = (line or "").strip()
     low = s.lower()
+    if keyguard.redact(s) != s:          # a key pycode knows, whatever it looks like
+        return True
     if any(w in low for w in SECRET_WORDS):
         return True
     if any(p.search(s) for p in SECRET_PATTERNS):

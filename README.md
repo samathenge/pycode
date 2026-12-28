@@ -173,7 +173,7 @@ The short version; each point links to the section that has the details and the 
 - **Permission modes** (`ask`, `edits`, `auto`, `plan`): by default every file write and shell command asks first, with a diff for edits. `plan` is read-only. See [Permissions](#permissions).
 - **Rules**: `/allow` and `/deny` rules say what is always allowed or blocked; deny beats allow beats ask. Allow rules are a convenience, not a sandbox, and `bash` is not sandboxed. See [Rules](#rules).
 - **Trust prompts**: hooks and `allow` rules found in a project's settings files (which a cloned repository may have written) do nothing until you confirm them, and are asked about again if they change. A skill body can never change permissions, trust, hooks or settings. See "Trust: project hooks and project allow rules" and "Skills".
-- **`/auto`**: no permission prompts and quiet output, for throwaway or version-controlled projects. Deny rules, the delete guard, hooks, read-before-edit and checkpoints still apply, and web tools run without asking. See [Hands-off mode: `/auto` and `/log`](#hands-off-mode-auto-and-log).
+- **`/auto`**: no permission prompts and quiet output, for throwaway or version-controlled projects. Deny rules, the delete guard, hooks, read-before-edit and checkpoints still apply, and web tools run without asking. Shell commands can read files outside the project and can use the network. See [Hands-off mode: `/auto` and `/log`](#hands-off-mode-auto-and-log).
 - **Deleting is safe**: `delete_file` moves files to the Recycle Bin (Trash on macOS/Linux), asks first, and never falls back to a permanent delete; shell commands that look like permanent deletes are blocked (best-effort). See [Deleting files is safe](#deleting-files-is-safe).
 - **Untrusted text**: web pages, file contents and model output are treated as data, not instructions. See [Web tools](#web-tools) and [Output](#output).
 - **Privacy**: your prompts and what the model has read go to your model provider; there is no telemetry; saved sessions are plain unencrypted files. The only automatic network request is the PyPI update check (a version query with no identifiers), and it can be turned off. See [Updates](#updates), [Network access](#network-access) and [Saved sessions](#saved-sessions).
@@ -215,6 +215,26 @@ Inside each project: `.pycode/settings.json` (permission rules; may be committed
 Priority: command-line flags > environment variables > config file > defaults. Project settings (`<project>/.pycode/settings.json`, may be committed) currently hold permission rules only; never put keys there. Env vars are safer than putting keys in the config file or on the command line.
 
 One turn is limited to `max_steps` model/tool rounds: `"max_steps": 80` in the config, or `--max-steps 80` (the flag wins), from 5 to 200; the default is 40. It does not change a subagent's own limit.
+
+### API keys and commands
+
+Processes that pycode starts (shell and background commands, verification, scripts, sub-agents, hooks, git, ffmpeg,
+LibreOffice) do not get the keys pycode uses. Withheld, ignoring case: the provider, web search and transcription key
+variables, `GITHUB_TOKEN`, `GH_TOKEN`, the usual provider names (`ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`,
+`AZURE_OPENAI_API_KEY`, `HF_TOKEN` and the like), and any variable containing a key pycode is using. MCP servers get
+what they got before: a few harmless variables and their own `env` entries.
+
+If your own program needs one, list it in the user config (project settings can't do this; restart pycode after editing):
+
+```json
+{ "env_passthrough": ["GITHUB_TOKEN", "OPENAI_API_KEY"] }
+```
+
+Known key values are replaced by `[pycode-hidden-key]` in what is shown, sent to the model and saved. Files are not
+changed: a write that would put the placeholder into a file is refused. Values under 8 characters are left alone.
+
+This is not a sandbox. A command can still read a key from a file (or the Windows registry, or another process) and
+encode it so that it is not recognised.
 
 ### Terminal look
 
@@ -719,7 +739,7 @@ at the end of each turn ("Done: 3 files read, 9 commands."). `/auto off` returns
 
 What stays in force in auto mode: deny rules, the "never delete permanently" guard (deletes go to the Recycle Bin/Trash),
 hooks, the read-before-edit rule, checkpoints (`/undo` reverts file edits), and any `ask` rule (which still prompts and shows the
-call). Web tools run without asking, so use `ask` or `edits` when reading untrusted sites.
+call). Web tools run without asking, so use `ask` or `edits` when reading untrusted sites. Shell commands can read files outside the project and can use the network.
 
 Nothing is hidden from you afterwards: every tool call and result is part of the conversation, which is saved in the session file
 (unless you use `--no-session`). `/log` lists what ran, newest last; `/log 7` shows action 7 in full (the command and its

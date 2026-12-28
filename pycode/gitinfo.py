@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import safefs
+from . import keyguard, safefs
 
 TIMEOUT = 5            # seconds for quick queries (status, log, branch)
 LIST_TIMEOUT = 15      # seconds for listing every file in a big repository
@@ -26,7 +26,7 @@ def _git(root, args, timeout=TIMEOUT):
     exe = shutil.which("git")
     if not exe:
         return None
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", GIT_PAGER="cat")
+    env = keyguard.child_env(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", GIT_PAGER="cat")
     try:
         r = subprocess.run([exe, "-c", "core.quotepath=off", "-C", str(root), *args], stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, env=env)
@@ -138,7 +138,7 @@ def ignored_paths(root, paths):
     exe = shutil.which("git")
     if not exe:
         return set()
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+    env = keyguard.child_env(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
     try:
         r = subprocess.run([exe, "-c", "core.quotepath=off", "-C", str(root), "check-ignore", "-z", "--stdin"],
                            input=("\0".join(rels) + "\0").encode("utf-8"), stdout=subprocess.PIPE,

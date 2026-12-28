@@ -6,7 +6,7 @@ path at all (a bare `@property` or `@someone` is silently ignored).
 """
 import re
 
-from . import images, media, richfiles, textio, vision as vision_mod
+from . import images, keyguard, media, richfiles, textio, vision as vision_mod
 from .errors import ToolError
 from .tools import t_list_dir
 
@@ -124,7 +124,8 @@ def expand_ex(ws, text, vision=False, why=""):
             except ToolError as e:
                 warnings.append(f"@{used}: {e}; not included.")
                 continue
-            body = r.text if len(r.text) <= MAX_CHARS else r.text[:MAX_CHARS] + "\n[... truncated; use read_file with pages for the rest]"
+            said = keyguard.redact(r.text)
+            body = said if len(said) <= MAX_CHARS else said[:MAX_CHARS] + "\n[... truncated; use read_file with pages for the rest]"
             blocks.append(f"{richfiles.label(name, r.summary)}\n--- {name} ---\n{body.rstrip(chr(10))}\n--- end {name} ---"
                           + (f"\n{r.note}" if r.note else ""))
             imgs += [i._replace(name=i.name.replace(p.name, name, 1)) for i in r.images]
@@ -144,7 +145,7 @@ def expand_ex(ws, text, vision=False, why=""):
                 warnings.append(f"@{used}: file is larger than {MAX_BYTES // 1_000_000} MB; not included. Ask the model to read_file parts of it.")
                 continue
             tf = textio.read(p)
-            body = tf.text
+            body = keyguard.redact(tf.text)
             enc_note = f"; file encoding: {tf.enc.label}, preserved when you edit" if tf.enc.label else ""
         except OSError as e:
             warnings.append(f"@{used}: could not read ({type(e).__name__}).")

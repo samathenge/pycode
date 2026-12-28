@@ -8,7 +8,7 @@ file's folder, one level deep, size-capped).
 import re
 from pathlib import Path
 
-from . import config, safefs, textio
+from . import config, keyguard, safefs, textio
 from .errors import ToolError
 
 PROJECT_NAMES = ("PYCODE.md", "AGENTS.md", "CLAUDE.md")
@@ -43,7 +43,7 @@ def skipped_note(root):
 
 
 def _read(p, limit):
-    return textio.read_loose(p, limit)      # handles UTF-16 / BOM / cp1252 memory files made by Windows tools
+    return keyguard.redact(textio.read_loose(p))[:limit]      # redacted before the cut; handles UTF-16 / BOM / cp1252 memory files made by Windows tools
 
 
 def _cap(text, limit):

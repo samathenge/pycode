@@ -735,7 +735,8 @@ def handle_command(agent, line):
             agent.mode = "auto"
             agent.set_quiet(True)
             c.print("Auto on: no prompts, and commands and their output are not shown. Deny rules, the delete guard and hooks still apply; "
-                    "/log shows everything that ran, /undo reverts file edits, /auto off turns it off.", markup=False, highlight=False)
+                    "/log shows everything that ran, /undo reverts file edits, /auto off turns it off. "
+                    "Shell commands can read files outside the project and can use the network.", markup=False, highlight=False)
             _offer_default_mode(agent, "auto")
         else:
             c.print("Usage: /auto  or  /auto off")

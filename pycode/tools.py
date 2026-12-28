@@ -6,7 +6,7 @@ import platform
 import re
 from pathlib import Path
 
-from . import gitinfo, images, interpreter, media, notebook, richfiles, safefs, textio, ui, web, websearch
+from . import gitinfo, images, interpreter, keyguard, media, notebook, richfiles, safefs, textio, ui, web, websearch
 from . import todos as todolist
 from .errors import ToolError
 from .ui import escape
@@ -59,7 +59,7 @@ def t_read_file(ws, path, offset=1, limit=2000, pages=None, time=None):
             raise ToolError(f"{path} has an image file name but its contents are not a PNG, JPEG, GIF or WebP image.")
         return _with_image(ws, p, desc)
     tf = textio.read(p)
-    text = tf.text
+    text = keyguard.redact(tf.text)          # what the model is shown; the file itself is not touched
     ws.mark_known(p)
     lines = text.splitlines()
     offset = max(1, int(offset))
@@ -199,7 +199,7 @@ def t_grep(ws, pattern, path=".", glob=None):
             denied += 1
             continue
         try:
-            for n, line in enumerate(textio.decode_bytes(target.read_bytes())[0].splitlines(), 1):
+            for n, line in enumerate(keyguard.redact(textio.decode_bytes(target.read_bytes())[0]).splitlines(), 1):
                 if rx.search(line):
                     out.append(f"{ws.rel(f)}:{n}: {line.strip()[:200]}")
                     if len(out) >= 300:
@@ -243,6 +243,9 @@ def compute_edit(ws, path, old_string, new_string, replace_all=False):
     if old_string == new_string:
         raise ToolError("old_string and new_string are identical; nothing to change")
     count = old.count(old_string)
+    if count == 0 and keyguard.PLACEHOLDER in old_string:
+        raise ToolError(f"old_string not found: the file holds a key where you see {keyguard.PLACEHOLDER}. "
+                        "Edit the lines around it, or ask the user to edit that line.")
     if count == 0:
         raise ToolError("old_string not found. It must match exactly, including whitespace. Re-read the file.")
     if count > 1 and not replace_all:
@@ -372,13 +375,21 @@ def t_bash(ws, command, timeout=120, background=False):
         parts.append(out)
     if note:
         parts.append(note)
+    if timed_out or rc != 0:
+        withheld = keyguard.withheld_note(command, out)
+        if withheld:
+            parts.append(withheld)
     parts.append(f"[shell: {sh.spec.label}; cwd: {sh.cwd_label()}]")
     return "\n".join(parts)
 
 
 def t_bash_output(ws, job_id):
     status, out = ws.shell.output(job_id)
-    return f"[job {job_id}: {status}]\n" + (out if out.strip() else "(no new output)")
+    text = f"[job {job_id}: {status}]\n" + (out if out.strip() else "(no new output)")
+    if status.startswith("exited") and status != "exited with code 0":
+        withheld = keyguard.withheld_note(ws.shell.jobs[str(job_id)].command, out)
+        text += "\n" + withheld if withheld else ""
+    return text
 
 
 def t_bash_kill(ws, job_id):
@@ -547,18 +558,18 @@ def preview(ws, name, args):
     from . import style
     c = ui.console
     if name == "bash":
-        c.print(style.boxed(style.syntax(args.get("command", ""), "bash"),
+        c.print(style.boxed(style.syntax(keyguard.redact(str(args.get("command", ""))), "bash"),
                       title="bash" + (" (background)" if args.get("background") else ""), border_style="yellow", tool=name))
         return
     if name == "web_fetch":
-        url = str(args.get("url", ""))
+        url = keyguard.redact(str(args.get("url", "")))
         host = web.url_host(url)
         c.print(style.boxed(f"Fetch {escape(url)}\n[dim]host: {escape(host or '?')}   (an 'always' rule would be web_fetch(domain:{escape(host or '...')}))[/]",
                       title="web_fetch", border_style="yellow", tool=name))
         return
     if name == "web_search":
         backend = websearch.settings().get("backend") or "not configured"
-        c.print(style.boxed(f"Search the web for: {escape(str(args.get('query', '')))}\n[dim]backend: {escape(str(backend))}; the query is sent to it[/]",
+        c.print(style.boxed(f"Search the web for: {escape(keyguard.redact(str(args.get('query', ''))))}\n[dim]backend: {escape(str(backend))}; the query is sent to it[/]",
                       title="web_search", border_style="yellow", tool=name))
         return
     if name == "delete_file":
@@ -588,4 +599,4 @@ def preview(ws, name, args):
         return
     diff = "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
                                         f"a/{args['path']}", f"b/{args['path']}", n=2))
-    c.print(style.boxed(style.syntax(diff or "(no changes)", "diff"), title=name, border_style="yellow", tool=name))
+    c.print(style.boxed(style.syntax(keyguard.redact(diff) or "(no changes)", "diff"), title=name, border_style="yellow", tool=name))

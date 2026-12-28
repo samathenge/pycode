@@ -26,7 +26,7 @@ import zlib
 from collections import namedtuple
 from urllib.parse import quote, urljoin, urlsplit
 
-from . import __version__, config
+from . import __version__, config, keyguard
 from .errors import ToolError
 
 USER_AGENT = f"pycode/{__version__}"
@@ -541,6 +541,7 @@ def fetch(url, *, allow_local=False, max_chars=DEFAULT_CHARS):
     text = decode_body(body, header, bool(is_html))
     if is_html:
         text = html_to_text(text, final)
+    text = keyguard.redact(text)             # before the cut, so no half key is left
     note = ""
     if len(text) > max_chars:
         note = f"\n[truncated: showing the first {max_chars:,} of {len(text):,} characters; call web_fetch again with a larger max_chars (at most {MAX_CHARS:,})]"

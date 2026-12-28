@@ -1,12 +1,14 @@
 """Error descriptions and the /test provider check."""
 import re
 
+from . import keyguard
 from . import tools as T
 from . import ui
 
 
 def redact(text):
-    """Without image data: some servers quote the request back in their error."""
+    """Without keys or image data: some servers quote the request back in their error."""
+    text = keyguard.redact(text)
     text = re.sub(r"(data:image/[\w.+-]+;base64,)[A-Za-z0-9+/=\\]+", r"\1<omitted>", text)
     return re.sub(r"[A-Za-z0-9+/\\]{500,}={0,2}", "<long data omitted>", text)
 
@@ -18,7 +20,7 @@ def describe_error(e):
     if resp is not None:
         body = None
         try:
-            body = redact((resp.text or "").strip())
+            body = redact((resp.text or "").strip())    # redacted before it is cut to 800 characters
         except Exception:
             pass
         if body and body not in msg:

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import config, providers
+from . import config, keyguard, providers
 from .errors import ToolError
 
 CHUNK_SECONDS = 600          # 10 minutes of 16 kHz mono FLAC stays well under the usual 25 MB limit
@@ -64,7 +64,7 @@ def settings():
 
 
 def _clean(text):
-    return " ".join("".join(ch if ch.isprintable() else " " for ch in str(text)).split())
+    return keyguard.redact(" ".join("".join(ch if ch.isprintable() else " " for ch in str(text)).split()))
 
 
 def _post(client, cfg, audio, fmt):

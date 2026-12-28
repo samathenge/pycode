@@ -13,7 +13,7 @@ import openai
 from . import context as ctx
 from . import agents as agents_mod
 from . import config, sessions
-from . import gitinfo, interpreter, media, memory, mentions, metrics, promptcache, skills, transcribe
+from . import gitinfo, interpreter, keyguard, media, memory, mentions, metrics, promptcache, skills, transcribe
 from . import todos as todos_mod
 from . import vision as vision_mod
 from . import tools as T
@@ -388,6 +388,7 @@ class Agent:
         """Summarize old messages; if that is not allowed or does not help, shorten and trim old output instead.
         Automatic runs try one summary per user turn and, after one that did not help, wait until the context
         has grown by 20% of the window. /compact (manual=True) always tries once. Returns a status line."""
+        keyguard.scrub_messages(self.messages)     # before anything here clips or summarizes them
         before = self.context_tokens()
         target = int(self.window * ctx.TARGET)
         how, attempted = None, False
@@ -486,6 +487,7 @@ class Agent:
 
     def chat_once(self):
         """One streamed model call. Returns (text, tool_calls)."""
+        keyguard.scrub_messages(self.messages)     # everything sent goes through here: prompts, notes, memory, history
         est = ctx.estimate_tokens(self.messages)
         pictures = self._sends_images()      # their token cost varies too much between providers to calibrate on
         kw = dict(model=self.model, messages=self._wire(), stream=True)
@@ -505,6 +507,19 @@ class Agent:
         spin = render.Indicator(ui.console, self.spinner and self._visible())
         spin.start()
         text, calls, usage = "", {}, None
+        clean = keyguard.Stream()                # a key can be split across two chunks
+
+        def emit(piece):
+            nonlocal text
+            if not piece:
+                return
+            text += piece
+            spin.stop()                           # before any text is printed
+            if out is not None:
+                out.feed(piece)
+            if self.events:
+                self.events("text", piece)
+
         try:
             try:
                 stream = self.client.chat.completions.create(**kw)
@@ -521,12 +536,7 @@ class Agent:
                     continue
                 d = chunk.choices[0].delta
                 if d.content:
-                    text += d.content
-                    spin.stop()                       # before any text is printed
-                    if out is not None:
-                        out.feed(d.content)
-                    if self.events:
-                        self.events("text", d.content)
+                    emit(clean.feed(d.content))
                 for tc in d.tool_calls or []:
                     idx = tc.index if tc.index is not None else len(calls)
                     c = calls.setdefault(idx, {"id": "", "name": "", "args": ""})
@@ -538,6 +548,7 @@ class Agent:
                         if tc.function.arguments:
                             c["args"] += tc.function.arguments
         finally:
+            emit(clean.flush())
             spin.stop()
         if out is not None:
             out.finish(narration=bool(calls))
@@ -607,9 +618,9 @@ class Agent:
         if prule:
             opts += r" / \[p]roject rule (saved)"
         if rule and prule and rule == prule:
-            ui.console.print(f"[dim]'always' would allow: {escape(rule)}[/]")
+            ui.console.print(f"[dim]'always' would allow: {escape(keyguard.redact(rule))}[/]")
         elif rule or prule:
-            ui.console.print(f"[dim]'a' would allow: {escape(rule or 'nothing')} (this session)   'p' would save: {escape(prule or 'nothing')}[/]")
+            ui.console.print(f"[dim]'a' would allow: {escape(keyguard.redact(rule or 'nothing'))} (this session)   'p' would save: {escape(keyguard.redact(prule or 'nothing'))}[/]")
         try:
             who = f"{escape(self.actor)} wants to run {escape(name)}. " if self.actor else ""
             ans = ui.console.input(f"[bold yellow]{who}Allow? {opts} (or type feedback): [/]").strip()
@@ -798,7 +809,9 @@ class Agent:
             return f"Error: {name} is not available in plan mode. Only read-only tools and exit_plan_mode are."
         if name == "exit_plan_mode" and self.mode != "plan":
             return "Error: not in plan mode."
-        summary = ", ".join(f"{k}={str(v)[:60]!r}" for k, v in args.items() if k not in ("content", "plan"))
+        if name in ("todo_write", "task", "exit_plan_mode", "web_search", "web_fetch"):     # none of these writes a file
+            args = keyguard.redact_obj(args)
+        summary = ", ".join(f"{k}={keyguard.redact(str(v))[:60]!r}" for k, v in args.items() if k not in ("content", "plan"))
         self._announce(name, summary)
         if name == "exit_plan_mode":
             return self._plan_approval(str(args.get("plan", "")))
@@ -809,6 +822,9 @@ class Agent:
                     f"Use the delete_file tool instead, which moves items to the {T.BIN_NAME} so they can be restored. "
                     f"If this was a false alarm, rephrase the command.")
         try:
+            problem = keyguard.write_problem(self.ws, name, args)
+            if problem:
+                raise ToolError(problem)
             T.precheck(self.ws, name, args)
         except ToolError as e:
             if not style.active():
@@ -864,7 +880,7 @@ class Agent:
         finally:
             self.ws.image_budget, self.ws.image_why, self.ws.upload_gate = None, "", None
         self._tool_images = getattr(result, "images", [])
-        result = str(result)
+        result = keyguard.redact(str(result))        # before hooks see it, and before it is clipped
         self._ran_for = time.monotonic() - started
         if hook_context:
             result += "\n\n[Context added by a PreToolUse hook]\n" + hook_context
@@ -874,6 +890,7 @@ class Agent:
                 result += "\n\n[Feedback from a PostToolUse hook]\n" + "\n".join(post.feedback)
             if post.additional_context:
                 result += "\n\n[Context added by a PostToolUse hook]\n" + post.additional_context
+        result = keyguard.redact(result)             # hooks may have added text
         if ui.quiet:
             self.steps.append(name)
         elif name in ("bash_output", "bash_kill") or (name == "bash" and result.startswith("Started background")):
@@ -923,6 +940,7 @@ class Agent:
         `title`/`summary`: the model-made ones for the picker (None keeps the heuristic title)."""
         if self.sessions is None or not self.save_sessions or len(self.messages) < 2:
             return
+        keyguard.scrub_messages(self.messages)
         try:
             if self.session_id is None:
                 self.session_id = self.sessions.new_id()
@@ -1032,6 +1050,7 @@ class Agent:
         return line
 
     def run_turn(self, user_text):
+        user_text = keyguard.redact(user_text)       # before titles, labels and objectives are cut from it
         self._turn_done = False
         self._turn_summarized = False
         self._new_session_turn = self.session_id is None     # a brand-new conversation: the model may name it

@@ -17,6 +17,7 @@ import time
 import zipfile
 from pathlib import Path
 
+from . import keyguard
 from .errors import ToolError
 
 CONVERT_TIMEOUT = 60.0          # seconds for one LibreOffice run (a first start with a fresh profile is slow)
@@ -225,7 +226,7 @@ def _kill_tree(proc):
     try:
         if os.name == "nt":      # full path: a bare "taskkill" would be looked for in the current folder first
             exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
-            subprocess.run([exe, "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=15)
+            subprocess.run([exe, "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=15, env=keyguard.child_env())
         else:
             os.killpg(proc.pid, signal.SIGKILL)       # its own session, so the group id is its pid
     except Exception:
@@ -246,7 +247,8 @@ def _remove(folder):
 
 
 def _run(argv, cwd):
-    kw = dict(cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    kw = dict(cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+              env=keyguard.child_env())
     if os.name == "nt":
         kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     else:

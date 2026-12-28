@@ -30,6 +30,7 @@ import subprocess
 import threading
 from collections import namedtuple
 
+from . import keyguard
 from . import permissions, settings, trust, ui
 from .outbuf import HeadTail
 from .shell import kill_tree
@@ -142,14 +143,16 @@ def run_command(spec, command, stdin_bytes, timeout, cwd, env):
     out, err = HeadTail(OUT_CAP * 2, OUT_CAP * 2), HeadTail(OUT_CAP * 2, OUT_CAP * 2)
 
     def drain(stream, sink):
+        clean = keyguard.Stream(binary=True)
         try:
             while True:
                 chunk = stream.read1(65536)
                 if not chunk:
                     break
-                sink.add(chunk)                      # keep reading (so the hook never blocks); only the start and end are kept
+                sink.add(clean.feed(chunk))                      # keep reading (so the hook never blocks); only the start and end are kept
         except (OSError, ValueError):
             pass
+        sink.add(clean.flush())
 
     def feed():
         try:

@@ -16,7 +16,7 @@ from rich.spinner import Spinner
 from rich.syntax import Syntax
 from rich.text import Text
 
-from . import style, ui
+from . import keyguard, style, ui
 
 
 # -- helpers ---------------------------------------------------------------------------------------------
@@ -235,7 +235,9 @@ def redact(text, secrets):
 
 
 def collect_secrets(args, cfg, key):
-    out = {key, getattr(args, "api_key", None)}
+    keyguard.register(key, getattr(args, "api_key", None))
+    keyguard.register_config(cfg)
+    out = {key, getattr(args, "api_key", None), *keyguard.secrets()}
     for k, v in os.environ.items():
         if k.upper().endswith(("_API_KEY", "_TOKEN", "_SECRET")):
             out.add(v)
@@ -261,7 +263,7 @@ class JsonOut:
 
     def _write(self, obj):
         out = self.stream or sys.stdout
-        out.write(json.dumps(obj, ensure_ascii=True) + "\n")
+        out.write(json.dumps(keyguard.redact_obj(obj), ensure_ascii=True) + "\n")
         out.flush()
 
     def on_event(self, kind, *a):

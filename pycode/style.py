@@ -12,7 +12,7 @@ from rich.syntax import Syntax
 from rich.text import Text
 from rich.theme import Theme
 
-from . import ui
+from . import keyguard, ui
 
 
 DEFAULT_ACCENT = "#FDFBD4"      # cream. Rich and (Part B) prompt_toolkit both read ui.accent, set from this one place
@@ -56,7 +56,7 @@ def redact(text, key=None, commands=False):
     """Sanitised text with known secrets, and things shaped like keys or tokens, replaced. `commands` also hides values
     assigned to secret-named flags and headers."""
     from . import render
-    text = render.redact(ui.sanitize(text), set(ui.secrets) | ({key} if key else set()))
+    text = render.redact(keyguard.redact(ui.sanitize(text)), set(ui.secrets) | ({key} if key else set()))
     if commands:
         text = _ASSIGNED.sub(lambda m: m.group(1) + "[redacted]", text)
     from .inputline import SECRET_PATTERNS

@@ -14,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import keyguard
 from .errors import ToolError
 from .outbuf import HeadTail
 
@@ -84,7 +85,7 @@ def kill_tree(proc):
     """Kill a process and everything it started."""
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, env=keyguard.child_env())
         else:
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
     except Exception:
@@ -96,15 +97,21 @@ def kill_tree(proc):
 
 def _drain(stream, on_chunk):
     """Read a child's output to the end, in bounded pieces, so that it never blocks on a full pipe."""
+    clean = keyguard.Stream(binary=True)     # before any buffer cuts the output, so that no half key survives a cut
     try:
         while True:
             chunk = stream.read1(CHUNK)
             if not chunk:
                 break
-            on_chunk(chunk)
+            out = clean.feed(chunk)
+            if out:
+                on_chunk(out)
     except (OSError, ValueError):
         pass
     finally:
+        rest = clean.flush()
+        if rest:
+            on_chunk(rest)
         try:
             stream.close()
         except OSError:
@@ -192,9 +199,8 @@ class ShellManager:
 
     # -- helpers ---------------------------------------------------------------
     def _env(self):
-        env = dict(os.environ)
-        env.update(PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", GIT_PAGER="cat", PAGER="cat", GIT_TERMINAL_PROMPT="0")
-        return env
+        return keyguard.child_env(PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", GIT_PAGER="cat", PAGER="cat",
+                                  GIT_TERMINAL_PROMPT="0")
 
     def _popen(self, argv, stdout):
         kw = dict(cwd=str(self.cwd), env=self._env(), stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT)

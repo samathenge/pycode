@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-from . import textio
+from . import keyguard, textio
 
 CONFIG_DIR = Path.home() / ".pycode"
 CONFIG_PATH = CONFIG_DIR / "config.json"
@@ -31,7 +31,9 @@ def write_json_private(path, data):
 
 
 def load_config():
-    return load_json(CONFIG_PATH)
+    data = load_json(CONFIG_PATH)
+    keyguard.register_config(data)
+    return data
 
 
 def write_config(cfg):

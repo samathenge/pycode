@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import images, oldoffice, transcribe
+from . import images, keyguard, oldoffice, transcribe
 from .errors import ToolError
 
 AUDIO_EXT = (".mp3", ".wav", ".m4a", ".ogg", ".flac")
@@ -101,7 +101,7 @@ def _size(folder):
 def _run(argv, work, timeout, cap):
     """Run argv in `work` with stdout going to work/stdout. Returns the exit code. The process tree is killed on a time
     limit, on writing more than `cap` bytes, or on Ctrl-C."""
-    kw = dict(cwd=work, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    kw = dict(cwd=work, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=keyguard.child_env())
     if os.name == "nt":
         kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     else:

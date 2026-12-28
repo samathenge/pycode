@@ -5,6 +5,13 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Security
+- Processes pycode starts no longer receive the API keys pycode uses. Hooks used to receive them all; if a hook or
+  command needs one, add its name to `env_passthrough` in `~/.pycode/config.json`.
+- Known key values are hidden from the screen, the model, saved sessions, logs and JSON output.
+- **Keys may already be saved in plain text in `~/.pycode/sessions/*.json`.** Existing files are not rewritten (resuming
+  one saves it again with keys hidden). Delete old sessions, and replace any key that may have been exposed.
+
 ## [0.4.0b25]
 
 ### Added

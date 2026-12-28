@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import images, oldoffice, pdfrender, xlsguard
+from . import keyguard
 from .errors import ToolError, repair_hint
 
 MAX_FILE_BYTES = 25 * 1024 * 1024        # refuse to parse anything bigger
@@ -137,6 +138,8 @@ def _check_zip(path, kind):
 
 def _clip_cell(v):
     s = "" if v is None else str(v).replace("\r", " ").replace("\n", " ").strip()
+    if len(s) > CELL_CHARS:          # only a cut cell needs this here: _fit redacts everything whole
+        s = keyguard.redact(s)
     return s if len(s) <= CELL_CHARS else s[:CELL_CHARS - 3] + "..."
 
 
@@ -144,6 +147,7 @@ def _fit(chunks, limit, clip_partial=False):
     """Join chunks (strings) up to `limit` chars. Returns (text, number of chunks shown). A chunk is never split unless
     clip_partial is set (spreadsheet sheets, Word blocks) and there is real room left; the first chunk is always shown."""
     out, used = [], 0
+    chunks = [keyguard.redact(c) for c in chunks]       # before any clipping
     for i, c in enumerate(chunks):
         if used + len(c) + 1 > limit:
             room = limit - used
@@ -247,7 +251,7 @@ def _read_ipynb(path, pages):
         for out in c.get("outputs") or []:
             if not isinstance(out, dict):
                 continue
-            t = _out_text(out).rstrip()
+            t = keyguard.redact(_out_text(out).rstrip())
             if len(t) > NB_OUTPUT_CHARS:
                 t = t[:NB_OUTPUT_CHARS] + f" ...[output truncated, {len(t) - NB_OUTPUT_CHARS} more chars]"
             block.append("[output]\n" + t)

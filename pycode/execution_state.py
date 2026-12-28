@@ -7,6 +7,8 @@ keeps only its newest entries, so the state can never grow into a context proble
 
 import re
 
+from . import keyguard
+
 MAX_OBJECTIVE = 300
 MAX_ITEM = 200
 MAX_DECISIONS = 8
@@ -28,7 +30,7 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 def clean(text, limit):
     """One line, no control characters (no escape sequences), at most `limit` characters."""
-    return " ".join(_CONTROL.sub(" ", str(text or "")).split())[:limit]
+    return " ".join(_CONTROL.sub(" ", keyguard.redact(str(text or ""))).split())[:limit]
 
 
 def _add(items, text, limit, max_items):
