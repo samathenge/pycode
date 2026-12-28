@@ -5,6 +5,8 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+## [0.4.0b26]
+
 ### Security
 - Processes pycode starts no longer receive the API keys pycode uses. Hooks used to receive them all; if a hook or
   command needs one, add its name to `env_passthrough` in `~/.pycode/config.json`.
