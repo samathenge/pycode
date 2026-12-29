@@ -677,7 +677,7 @@ class PermissionManager:
             if rule not in lst:
                 lst.append(rule)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            config.atomic_write(path, json.dumps(data, indent=2) + "\n")
             if scope == "local" and "local-gitignore" not in settings._WARNED:
                 settings._WARNED.add("local-gitignore")
                 notes.append(f"Saved to {path.relative_to(self.root).as_posix()}. That file is personal: add it to your .gitignore "
@@ -729,7 +729,7 @@ class PermissionManager:
                 if scope == "user":
                     config.write_config(data)
                 else:
-                    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                    config.atomic_write(path, json.dumps(data, indent=2) + "\n")
         self.reload()
         if was_trusted and self.project_allow and not self.project_trusted:      # removing a rule only restricts: stay trusted
             settings.set_trust(self.root, "permissions", settings.permissions_digest(self.project_allow))

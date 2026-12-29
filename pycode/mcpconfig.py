@@ -147,7 +147,7 @@ def _write(scope, path, data):
         config.write_config(data)
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        config.atomic_write(path, json.dumps(data, indent=2) + "\n")
 
 
 def add(root, name, entry, scope):

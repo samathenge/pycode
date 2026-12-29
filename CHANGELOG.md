@@ -5,6 +5,11 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Security
+- Config and settings writes are now atomic (temp file + flush + fsync + rename): an interrupted write can no longer
+  truncate `~/.pycode/config.json` (including any saved API keys). Project and local settings in `.pycode/` use the
+  same pattern. On Windows, the rename is retried briefly if the target file is held open by another program.
+
 ## [0.4.0b26]
 
 ### Security
