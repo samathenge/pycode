@@ -5,6 +5,8 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+## [0.4.0b27]
+
 ### Security
 - The shell delete guard now also blocks .NET and `.Delete()` calls, `Clear-Content`, `Clear-RecycleBin`, `robocopy /MIR`
   and `/PURGE`, `rsync --delete` and `truncate` to size 0.
