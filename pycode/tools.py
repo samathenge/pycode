@@ -556,8 +556,14 @@ def output_limit(name):
     return web.MAX_CHARS + 2_000 if name in WEB_TOOLS else MAX_TOOL_OUTPUT
 
 
-def schemas(names=None):
-    return [v[1] for k, v in TOOLS.items() if names is None or k in names]
+def schemas(names=None, mcp_tools=False):
+    """The built-in tool definitions. mcp_tools: this request also offers MCP tools; if no search backend is configured,
+    web_search's description then sends the model to them."""
+    out = [v[1] for k, v in TOOLS.items() if names is None or k in names]
+    if mcp_tools and not websearch.configured():          # a copy: the shared definition stays as it is
+        out = [{**s, "function": {**s["function"], "description": websearch.MCP_FALLBACK_DESCRIPTION}}
+               if s["function"]["name"] == "web_search" else s for s in out]
+    return out
 
 
 def precheck(ws, name, args):

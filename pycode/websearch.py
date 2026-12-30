@@ -30,6 +30,13 @@ DEFAULT_URLS = {"brave": "https://api.search.brave.com/res/v1/web/search", "tavi
                 "duckduckgo": "https://html.duckduckgo.com/html/"}
 Result = namedtuple("Result", "title url snippet")
 
+# Used only when no backend is set up and the agent has MCP tools: the model judges which of them, if any, can search.
+_SETUP = "/search backend <brave|tavily|searxng|duckduckgo> (searxng also takes its URL), then /search key for brave or tavily"
+_FALLBACK = ("To search the web, first use a suitable connected MCP search or browser tool, if you have not tried one yet. "
+             "If none is suitable, or it fails, tell the user (a subagent: say in your report) that web search is not configured "
+             "and how to set it up: " + _SETUP + ".")
+MCP_FALLBACK_DESCRIPTION = "NOT CONFIGURED: do not call web_search. " + _FALLBACK
+
 
 def settings():
     cfg = config.load_config().get("search")
@@ -54,6 +61,11 @@ def base_url(cfg, backend):
     return custom_base(cfg, backend) or DEFAULT_URLS.get(backend)
 
 
+def configured():
+    """Has the user chosen a backend? (A chosen backend that lacks its key or URL counts: it reports that itself.)"""
+    return bool(settings().get("backend"))
+
+
 def status_lines():
     """For /search: what is configured, without ever showing a key."""
     cfg = settings()
@@ -69,7 +81,10 @@ def status_lines():
     return lines
 
 
-def not_configured_error():
+def not_configured_error(mcp_tools=False):
+    """mcp_tools: the calling agent has MCP tools, so point the model at them before giving up."""
+    if mcp_tools:
+        return ToolError("web_search is not configured; don't call it again. " + _FALLBACK)
     return ToolError("web_search isn't set up. The user can pick a backend with /search backend <brave|tavily|searxng|duckduckgo> and "
                      "store a key with /search key (kept in ~/.pycode/config.json, never in project files), or edit that file: "
                      '{"search": {"backend": "brave", "brave": {"api_key": "..."}}}. Use web_fetch if you know the URL.')

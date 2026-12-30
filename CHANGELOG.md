@@ -5,6 +5,10 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Changed
+- With no search backend configured, the model is now told to use a suitable connected MCP search or browser tool
+  instead of calling `web_search`, and to say search is not configured (and how to set it up) if none works.
+
 ## [0.4.0b27]
 
 ### Security

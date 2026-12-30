@@ -99,11 +99,15 @@ class SubAgent(Agent):
             return set()
         return {n for n in m.names() if any(permissions._tool_matches(p, n) for p in pats)}
 
+    def _mcp_schemas(self):
+        names = self.mcp_names()
+        return self.parent.mcp.schemas(names) if names else []
+
     def _tool_schemas(self):
         if self._no_tools:
             return []
-        out = T.schemas(self.allowed_tools())
-        return out + (self.parent.mcp.schemas(self.mcp_names()) if self.mcp_names() else [])
+        extra = self._mcp_schemas()
+        return T.schemas(self.allowed_tools(), mcp_tools=bool(extra)) + extra
 
     def _tool_names(self):
         return sorted(self.allowed_tools() | self.mcp_names())

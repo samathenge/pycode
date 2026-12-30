@@ -605,7 +605,7 @@ Two tools let the model use the internet. Both **ask first** (they are not avail
 
 ### `web_search` and its backend
 
-`web_search(query, max_results)` returns titles, URLs and snippets (as untrusted content); the model uses `web_fetch` to read a result. You choose the backend, which is **not set by default**: until you do, the tool returns an error that says how.
+`web_search(query, max_results)` returns titles, URLs and snippets (as untrusted content); the model uses `web_fetch` to read a result. You choose the backend, which is **not set by default**: until you do, the tool returns an error that says how. If no backend is set but the agent has MCP tools, the tool's description instead tells the model to search with a suitable MCP search or browser tool, and to tell you search is not configured if none works. That route follows your MCP permission rules, not your `web_search` rules or hooks.
 
 | Backend | Needs | Notes |
 |---|---|---|
