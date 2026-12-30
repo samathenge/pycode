@@ -355,6 +355,21 @@ def t_delete_file(ws, path):
 
 
 # -- shell ------------------------------------------------------------------------------
+# `powershell -Command "...$..."` at the start of a statement: the outer PowerShell expands the $ inside "..." first.
+_NESTED_PS_RE = re.compile(
+    r"""(?:^|[;|\n{(]|&&)\s*(?:&\s*)?"""
+    r"""(?:"[^"\n]*[\\/]|'[^'\n]*[\\/]|[^\s"';|]*[\\/])?(?:powershell|pwsh)(?:\.exe)?["']?"""          # with or without a path
+    r"""(?:\s+-(?!c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?\s)\w+(?:\s+[^-\s"'][^\s"']*)?)*"""                      # -NoProfile, -ExecutionPolicy X
+    r"""\s+-c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?\s+"(?:`[^$]|\\"|""|[^"`$])*`?\$""", re.I)
+NESTED_PS_HINT = ("Hint: this shell is already PowerShell, and it expands $ inside \"...\" before the inner PowerShell runs. "
+                  "Run the inner script directly, without powershell -Command.")
+
+
+def _nested_ps_hint(sh, command):
+    """A note for a failed command that wrapped PowerShell in PowerShell. The command itself is never changed."""
+    return NESTED_PS_HINT if sh.spec.name == "powershell" and _NESTED_PS_RE.search(command) else ""
+
+
 def t_bash(ws, command, timeout=120, background=False):
     sh = ws.shell
     if background:
@@ -375,6 +390,8 @@ def t_bash(ws, command, timeout=120, background=False):
         parts.append(out)
     if note:
         parts.append(note)
+    if not timed_out and rc != 0 and (hint := _nested_ps_hint(sh, command)):
+        parts.append(hint)
     if timed_out or rc != 0:
         withheld = keyguard.withheld_note(command, out)
         if withheld:
@@ -387,8 +404,9 @@ def t_bash_output(ws, job_id):
     status, out = ws.shell.output(job_id)
     text = f"[job {job_id}: {status}]\n" + (out if out.strip() else "(no new output)")
     if status.startswith("exited") and status != "exited with code 0":
-        withheld = keyguard.withheld_note(ws.shell.jobs[str(job_id)].command, out)
-        text += "\n" + withheld if withheld else ""
+        command = ws.shell.jobs[str(job_id)].command
+        for extra in (_nested_ps_hint(ws.shell, command), keyguard.withheld_note(command, out)):
+            text += "\n" + extra if extra else ""
     return text
 
 

@@ -12,6 +12,8 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 ### Changed
 - With no search backend configured, the model is now told to use a suitable connected MCP search or browser tool
   instead of calling `web_search`, and to say search is not configured (and how to set it up) if none works.
+- No leftover helper scripts: the model is told to run one-off work inline, create only files you asked for and run
+  PowerShell directly. A failed `powershell -Command "...$..."` now says to run the inner script directly.
 
 ## [0.4.0b27]
 

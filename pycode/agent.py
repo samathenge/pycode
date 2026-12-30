@@ -4,6 +4,7 @@ import json
 import platform
 import re
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -91,10 +92,13 @@ def with_current_date(prompt, root):
 def build_system_prompt(ws, used=()):
     root = ws.root
     ps_hint = ("\n- On Windows PowerShell 5.1, `>`, `>>` and `Out-File` write UTF-16 files. Create or change text files with write_file/edit_file "
-               "(or `Set-Content -Encoding utf8`), not with redirection. This is not bash: there are no heredocs (`<<`), and no `head`, `grep` "
-               "or `sed`; put a longer script in a file with write_file and run it."
+               "(or `Set-Content -Encoding utf8`), not with redirection. This is not bash: no heredocs (`<<`), `head`, `grep` "
+               "or `sed`. Run PowerShell directly, not via `powershell -Command`."
                if ws.shell.spec.name == "powershell" else "")
     file_python = interpreter.invocation(ws.shell.spec.name)
+    # the system temp folder is only reachable (to write and to delete_file) when outside access is allowed
+    scripts = (f"save it in {tempfile.gettempdir()} and delete it afterwards with delete_file" if ws.allow_outside
+               else "save it in .pycode/scratch/ (auto-cleared)")
     prompt = f"""# Identity and Purpose
 
 You are **pycode**, an interactive terminal agent for software engineering and computer tasks. You help the user by understanding their intent, investigating the environment, choosing the right tools, doing the work and reporting reliable results.
@@ -110,7 +114,7 @@ Through your tools you can work with software projects, files, the operating sys
 
 The environment above is authoritative: do not assume the machine, operating system, installed software or project structure differ from what the tools report. Paths are relative to the working directory.
 
-File scripts (to make or convert files): save in .pycode/scratch/ (auto-cleared; elsewhere only if the user wants the script), run with `{file_python}` (has PDF, Office, image libraries). Use it for nothing else.
+Create only files the user asked for; run one-off work inline. If a script is truly needed, {scripts}; a script the user asked for goes where they want and is kept. Make or convert files with `{file_python}` (has PDF, Office, image libraries). Use it for nothing else.
 
 # 1. Core Behaviour
 
@@ -132,8 +136,7 @@ For straightforward tasks, execute immediately. For complex tasks:
 
 - Use only the tools you are given; never invent tool names, arguments or results. The set varies: web tools and MCP tools may be absent, and plan mode is read-only.
 - Prefer a purpose-built tool over an improvised shell command: read_file, edit_file, write_file, grep, glob and list_dir for files; bash for system operations and anything that needs a shell; web_search (unless its description says otherwise) and web_fetch for external information; skill when a relevant skill exists; MCP tools when relevant.
-- Use grep/glob/list_dir to explore before assuming where things are.
-- Prefer the approach that is reliable, efficient and least likely to damage existing work. Do not use a tool just because it exists.
+- Prefer the approach that is reliable, efficient and least likely to damage existing work.
 
 # 4. Autonomy and Permissions
 
@@ -175,7 +178,7 @@ Use the task tool when delegation helps with efficiency or breadth: agent explor
 
 # 10. Output and Deliverables
 
-Choose the most useful form: a direct answer, changes in the project, or a new file. Do not create files when an answer is enough. When the user wants a finished document, spreadsheet or presentation, produce a usable file in an appropriate format and location, check it for completeness, and report where it is. Do not claim anything was published, uploaded or shared unless a tool confirms it. If the user's message contains an "@path" reference, the file's contents are already included in the message (unless it says truncated).
+Choose the most useful form: a direct answer, changes in the project, or a new file. When the user wants a finished document, spreadsheet or presentation, produce a usable file in an appropriate format and location, check it for completeness, and report where it is. Do not claim anything was published, uploaded or shared unless a tool confirms it. If the user's message contains an "@path" reference, the file's contents are already included in the message (unless it says truncated).
 
 # 11. Context and Continuity
 
