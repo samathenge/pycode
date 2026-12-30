@@ -12,6 +12,10 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
   truncate `~/.pycode/config.json` (including any saved API keys). Project and local settings in `.pycode/` use the
   same pattern. On Windows, the rename is retried briefly if the target file is held open by another program.
 
+### Changed
+- A warning now names the connected MCP servers when `auto` mode and MCP tools are both active. New non-private files
+  written by pycode follow the umask on Linux and macOS instead of being created 0600.
+
 ## [0.4.0b26]
 
 ### Security

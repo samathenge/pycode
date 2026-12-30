@@ -244,6 +244,8 @@ def startup_notes(agent, args):
     lines = list(agent.perms.settings.warnings) + agent.hooks.load(interactive=interactive)      # the trust prompt (hooks, rules, MCP servers)
     agent.mcp = mcp.McpManager(agent.ws.root, enabled=agent.mcp_enabled)
     mcp_lines = agent.mcp.load()                 # always read, so /mcp can list servers as "disabled"
+    agent.mcp.to_stderr = bool(args.prompt)
+    agent.mcp.set_auto(agent.mode == "auto")     # before start: a server that connects from now on is warned about
     if agent.mcp_enabled:
         lines += mcp_lines
         agent.mcp.start()                       # background threads: a slow server never delays the prompt

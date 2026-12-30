@@ -11,7 +11,7 @@ No version bump. The system prompt is unchanged.
 
 ## Windows: retry and link preservation
 - On Windows, `os.replace` can fail while another program has the file open (sharing violation). The atomic write retries three times with 50 ms sleeps before raising and leaving the old file intact.
-- The target of a symlink is preserved: the temp file replaces the symlink itself, not the file it points to.
+- A symlink is preserved: the write goes to the link's target, and the link itself is not replaced.
 
 ## Permissions
 - `0600` is kept on private files (`~/.pycode/config.json` and other config files written with `write_json_private`). Existing project settings files keep their current permissions.

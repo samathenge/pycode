@@ -996,12 +996,15 @@ def repl(agent, intro=None):
     if intro and agent.session_id:
         show_resumed(agent)
     reader = inputline.create(agent, BUILTIN_COMMANDS, console=c)      # None: plain prompt (not a terminal, or it could not start)
+    if agent.mcp is not None and reader is not None:
+        agent.mcp.emit = reader.print_above
     if checked:                               # daemon thread: never delays the prompt; refreshes the status line when it lands
         update_check.start(on_ready=(lambda: reader.invalidate()) if reader is not None else None)
     while True:
         if agent.mcp is not None:
             for news in agent.mcp.take_news():
                 c.print(news, style="dim", markup=False, highlight=False)
+            agent.mcp.warn_auto()
         try:
             prompt = "[bold green]> [/]" if agent.mode != "plan" else "[bold cyan]plan> [/]"
             if style.active():

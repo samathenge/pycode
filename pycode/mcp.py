@@ -262,6 +262,8 @@ class Connection:
             self._handshake(deadline, limit)
             if self.state == "starting":
                 self.state = "ready"
+                if self.on_event:
+                    self.on_event("ready", self)
         except McpError as e:
             self._fail(str(e))
         except Exception as e:
@@ -686,6 +688,11 @@ class McpManager:
         self.cap_notes = {}
         self._cache = (None, {}, [])
         self._lock = threading.RLock()
+        self.auto = False              # is the session's permission mode `auto`? (set_auto)
+        self.auto_warned = set()       # servers already named in this auto period
+        self.turn_depth = 0            # > 0 while a turn runs: background warnings wait for a safe point
+        self.to_stderr = False         # -p: stdout carries only the reply
+        self.emit = lambda show: show()    # the REPL prints above its input line instead
         _LIVE.add(self)
 
     # -- loading -----------------------------------------------------------------------------------------------------
@@ -744,6 +751,11 @@ class McpManager:
         t.start()
 
     def _event(self, kind, conn):
+        if kind == "ready" and self.auto and not self.turn_depth:
+            try:
+                self.emit(self.warn_auto)
+            except Exception:
+                pass                   # warn_auto runs again at the next safe point
         if kind == "changed" and not ui.quiet:
             ui.console.print(f"MCP server {conn.spec.name} changed its tools; /mcp restart {conn.spec.name} to reload",
                              style="dim", markup=False, highlight=False)
@@ -766,8 +778,34 @@ class McpManager:
                 self._drop(name)
         self.start()
 
+    def set_auto(self, on):
+        """Follow the permission mode. Leaving auto ends the period, so entering it again warns again."""
+        with self._lock:
+            self.auto = bool(on)
+            if not self.auto:
+                self.auto_warned.clear()
+        self.warn_auto()
+
+    def warn_auto(self):
+        """In auto mode, say once per period which connected servers' tools now act without asking. A warning only."""
+        with self._lock:               # held while printing: a second caller must not get ahead of the line
+            if not self.auto:
+                return
+            new = sorted({t.server for t in self.tools().values()} - self.auto_warned)
+            if not new:
+                return
+            names = ", ".join(clean_line(n, 40) for n in new)
+            console = ui.console
+            if self.to_stderr:
+                from rich.console import Console
+                console = Console(stderr=True)
+            console.print(f"Warning: auto mode is on, so MCP tools from {names} can act (click, fill forms) without asking.",
+                          style="yellow", markup=False, highlight=False, soft_wrap=True)
+            self.auto_warned.update(new)
+
     def _drop(self, name):
-        c = self.conns.pop(name, None)
+        with self._lock:
+            c = self.conns.pop(name, None)
         if c is not None:
             c.stop()
 

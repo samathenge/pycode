@@ -681,6 +681,19 @@ class InputLine:
         except Exception:
             pass
 
+    def print_above(self, show):
+        """Call `show` (which prints) from any thread, above the input line if one is open."""
+        app = self.session.app
+        loop = app.loop
+        if app.is_running and loop is not None:
+            from prompt_toolkit.application import run_in_terminal
+            try:
+                loop.call_soon_threadsafe(lambda: app.is_running and run_in_terminal(show))
+                return
+            except RuntimeError:        # the input line closed meanwhile
+                pass
+        show()
+
     def ask(self):
         """One line of input (newlines kept). Raises EOFError (Ctrl+D) or KeyboardInterrupt (second Ctrl+C)."""
         self.last_ctrl_c = None

@@ -1,6 +1,7 @@
 """User config (~/.pycode/config.json) and per-project settings (<project>/.pycode/settings.json)."""
 import json
 import os
+import secrets
 import stat
 import tempfile
 import time
@@ -21,6 +22,19 @@ def load_json(path):
         return {}
 
 
+def _open_temp(real, new_public):
+    """(fd, name) of a fresh temp file next to `real`. It is 0600, except for a new non-private file on Linux/macOS,
+    where it is created like a normal open() so the umask applies (without reading or changing the process umask)."""
+    if not new_public or os.name == "nt":
+        return tempfile.mkstemp(prefix=real.name + ".tmp.", dir=str(real.parent))
+    while True:
+        tmp = str(real.parent / f"{real.name}.tmp.{secrets.token_hex(4)}")
+        try:
+            return os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666), tmp
+        except FileExistsError:
+            continue
+
+
 def atomic_write(path, data, encoding="utf-8", private=False):
     """Write `data` to `path` atomically: a temp file in the same folder, flush, fsync, then os.replace.
 
@@ -30,8 +44,8 @@ def atomic_write(path, data, encoding="utf-8", private=False):
     untouched and removes the temp file. os.replace is retried only for PermissionError (the file
     is held open; mainly on Windows) and only three times, briefly.
 
-    private=True forces 0o600 on the result (private files such as the user config). Any other file
-    keeps its current permissions.
+    private=True forces 0o600 on the result (private files such as the user config), and the temp file is never
+    readable by others. Otherwise an existing file keeps its permissions and a new one follows the umask.
     """
     raw = Path(path)
     # Keep a link: write to its real target, never through the link itself.
@@ -45,14 +59,15 @@ def atomic_write(path, data, encoding="utf-8", private=False):
     real.parent.mkdir(parents=True, exist_ok=True)
 
     # Remember the target's current mode so we can restore it for non-private writes.
-    old_mode = None
-    if real.is_file():
-        try:
-            old_mode = stat.S_IMODE(os.stat(real).st_mode)
-        except OSError:
-            pass
+    old_mode, is_new = None, False
+    try:
+        old_mode = stat.S_IMODE(os.stat(real).st_mode)
+    except FileNotFoundError:
+        is_new = True
+    except OSError:
+        pass            # unknown whether it exists: stay with the private temp file
 
-    fd, tmp = tempfile.mkstemp(prefix=real.name + ".tmp.", dir=str(real.parent))
+    fd, tmp = _open_temp(real, is_new and not private)
     try:
         with os.fdopen(fd, "w", encoding=encoding) as f:
             f.write(data)

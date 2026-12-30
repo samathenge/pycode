@@ -254,6 +254,16 @@ class Agent:
     _u0 = (0, 0)
     _interrupted = False
 
+    @property
+    def mode(self):
+        return self._mode
+
+    @mode.setter
+    def mode(self, value):
+        self._mode = value
+        if self.mcp is not None:
+            self.mcp.set_auto(value == "auto")
+
     def __init__(self, provider, model, base_url, api_key, ws, perms, mode="ask", window=100_000,
                  debug=False, block_shell_delete=True, window_source="config"):
         self.provider, self.model, self.base_url, self.api_key = provider, model, base_url, api_key
@@ -487,6 +497,8 @@ class Agent:
 
     def chat_once(self):
         """One streamed model call. Returns (text, tool_calls)."""
+        if self.mcp is not None:
+            self.mcp.warn_auto()                   # before the model is offered a newly connected server's tools
         keyguard.scrub_messages(self.messages)     # everything sent goes through here: prompts, notes, memory, history
         est = ctx.estimate_tokens(self.messages)
         pictures = self._sends_images()      # their token cost varies too much between providers to calibrate on
@@ -587,6 +599,8 @@ class Agent:
     def approve(self, name, args, hook_decision=None):
         """hook_decision: what a PreToolUse hook said ('allow', 'ask' or None). A hook can skip the prompt or force one,
         but a deny rule always wins, and an ask rule is not overridden by a hook's allow."""
+        if self.mcp is not None:
+            self.mcp.warn_auto()                   # a server may have connected while the model was replying
         decision = self.perms.check(name, args)
         if decision == "deny":
             return False, ("Blocked by a deny rule in the user's permission settings. Do not retry this; "
@@ -1050,6 +1064,17 @@ class Agent:
         return line
 
     def run_turn(self, user_text):
+        m = self.mcp
+        if m is None:
+            return self._whole_turn(user_text)
+        m.turn_depth += 1
+        try:
+            return self._whole_turn(user_text)
+        finally:
+            m.turn_depth -= 1
+            m.warn_auto()
+
+    def _whole_turn(self, user_text):
         user_text = keyguard.redact(user_text)       # before titles, labels and objectives are cut from it
         self._turn_done = False
         self._turn_summarized = False
