@@ -6,6 +6,8 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 ## [Unreleased]
 
 ### Security
+- The shell delete guard now also blocks .NET and `.Delete()` calls, `Clear-Content`, `Clear-RecycleBin`, `robocopy /MIR`
+  and `/PURGE`, `rsync --delete` and `truncate` to size 0.
 - Config and settings writes are now atomic (temp file + flush + fsync + rename): an interrupted write can no longer
   truncate `~/.pycode/config.json` (including any saved API keys). Project and local settings in `.pycode/` use the
   same pattern. On Windows, the rename is retried briefly if the target file is held open by another program.

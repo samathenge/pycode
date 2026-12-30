@@ -430,8 +430,28 @@ _DELETE_RE = re.compile(
 )
 
 
+# The rest of one simple command: quoted text and line continuations are crossed, ; & | and newlines are not.
+_REST = r"""(?:"[^"\n]*"|'[^'\n]*'|[\\`^]\r?\n|[^;&|\n"'])*?"""
+_DELETE_MORE_RE = re.compile(
+    # .NET: [IO.File]::Delete(..), [System.IO.Directory]::Delete(..), VisualBasic FileSystem::DeleteFile/DeleteDirectory
+    r"\[\s*(?:(?:System\.)?IO\.)?(?:File|Directory)\s*\]\s*::\s*Delete\s*\("
+    r"|\[\s*(?:(?:Microsoft\.)?VisualBasic\.)?(?:FileIO\.)?FileSystem\s*\]\s*::\s*Delete(?:File|Directory)\s*\("
+    # object .Delete(), .Delete($true): only empty or boolean arguments ($ may be escaped inside a quoted -c string)
+    r"|\.Delete\s*\(\s*(?:[\\`]?\$?(?:true|false)\s*)?\)"
+    r"|(?<![\w./-])Clear-(?:Content|RecycleBin)(?![\w-]|\.\w)"
+    r"|(?<![\w.\\/-])clc(?=[\s;|&)}\"']|$)"
+    # these three need a destructive flag in the same command
+    r"|(?<![\w-])robocopy(?:\.exe)?(?![\w.-])[\"']?" + _REST + r"[\s\"']//?(?:MIR|PURGE)(?![\w/\\.])"
+    r"|(?<![\w-])rsync(?:\.exe)?(?![\w.-])[\"']?" + _REST + r"[\s\"']--del(?:ete(?:-[a-z-]+)?)?(?![\w-])"
+    r"|(?<![\w-])truncate(?:\.exe)?(?![\w.-])[\"']?" + _REST
+    + r"\s(?:-[a-z]*s\s*|--size(?:\s*=\s*|\s+))[\"']?0+(?:[KMGTPEZY](?:i?B)?)?(?![\w])",
+    re.IGNORECASE,
+)
+
+
 def looks_like_delete(command):
-    return bool(_DELETE_RE.search(interpreter.mask(command or "")))
+    command = interpreter.mask(command or "")
+    return bool(_DELETE_RE.search(command) or _DELETE_MORE_RE.search(command))
 
 
 # -- registry -----------------------------------------------------------------------------
