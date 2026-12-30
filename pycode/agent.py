@@ -1,4 +1,5 @@
 """The agent loop: stream a model reply, run tool calls (with permissions), repeat."""
+import datetime
 import json
 import platform
 import re
@@ -75,6 +76,18 @@ def steps_summary(steps):
     return "Done: " + (", ".join(parts) if parts else "no tools used") + "."
 
 
+def today():
+    """The local date as YYYY-MM-DD (the same in every locale)."""
+    return datetime.date.today().isoformat()
+
+
+def with_current_date(prompt, root):
+    """`prompt` with today's date on the line under the working directory; nothing else changes. That pair of lines
+    is matched, so a date written in a memory or agent file is left alone."""
+    line = rf"(Working directory: {re.escape(str(root))}\n(?:- )?Today's date: )\d{{4}}-\d{{2}}-\d{{2}}"
+    return re.sub(line, lambda m: m.group(1) + today(), prompt, count=1)
+
+
 def build_system_prompt(ws, used=()):
     root = ws.root
     ps_hint = ("\n- On Windows PowerShell 5.1, `>`, `>>` and `Out-File` write UTF-16 files. Create or change text files with write_file/edit_file "
@@ -91,6 +104,7 @@ Through your tools you can work with software projects, files, the operating sys
 # Environment
 
 - Working directory: {root}
+- Today's date: {today()}
 - Platform: {platform.system()} ({platform.release()})
 - Shell for the bash tool: {ws.shell.spec.label}. The working directory persists between bash calls; environment variables do not.{ps_hint}
 
@@ -461,6 +475,12 @@ class Agent:
                 ui.console.print("[dim]" + escape(line) + "[/]")
 
     # -- model call ---------------------------------------------------------------------
+    def _refresh_date(self):
+        """A long session can pass midnight: the next request must carry the new date."""
+        head = self.messages[0]
+        if head.get("role") == "system":
+            self.messages[0] = dict(head, content=with_current_date(head["content"], self.ws.root))
+
     def _mcp_schemas(self):
         if self.mcp is None or self.mode == "plan":             # MCP tools are never offered in plan mode
             return []
@@ -503,6 +523,7 @@ class Agent:
         if self.mcp is not None:
             self.mcp.warn_auto()                   # before the model is offered a newly connected server's tools
         keyguard.scrub_messages(self.messages)     # everything sent goes through here: prompts, notes, memory, history
+        self._refresh_date()
         est = ctx.estimate_tokens(self.messages)
         pictures = self._sends_images()      # their token cost varies too much between providers to calibrate on
         kw = dict(model=self.model, messages=self._wire(), stream=True)

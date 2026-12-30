@@ -5,6 +5,10 @@ versions follow [PEP 440](https://peps.python.org/pep-0440/) (pre-releases look 
 
 ## [Unreleased]
 
+### Added
+- The system prompt, including a subagent's, now states today's local date (`YYYY-MM-DD`), so the model no longer
+  assumes its training cutoff. The date is updated after midnight and when a session is resumed.
+
 ### Changed
 - With no search backend configured, the model is now told to use a suitable connected MCP search or browser tool
   instead of calling `web_search`, and to say search is not configured (and how to set it up) if none works.
